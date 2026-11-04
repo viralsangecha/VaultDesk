@@ -50,7 +50,7 @@ public class EmailSettingsController {
                 (String) body.get("smtpHost"),
                 ((Number) body.get("smtpPort")).intValue(),
                 (String) body.get("username"),
-                (String) body.get("password"),
+                resolvePassword((String) body.get("password")),
                 (String) body.getOrDefault("fromName", "VaultDesk"),
                 Boolean.TRUE.equals(body.get("enabled")),
                 (String) body.getOrDefault("publicUrl", ""));
@@ -83,5 +83,10 @@ public class EmailSettingsController {
         if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can manage recipients.");
         recipientDAO.remove(id);
         return ResponseEntity.ok("Removed");
+    }
+    private String resolvePassword(String submitted) {
+        if (submitted != null && !submitted.isEmpty()) return submitted;
+        EmailSettingsDAO.EmailSettings current = settingsDAO.getSettings();
+        return current != null && current.password() != null ? current.password() : "";
     }
 }

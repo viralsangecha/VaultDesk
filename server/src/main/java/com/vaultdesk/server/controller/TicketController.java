@@ -309,7 +309,10 @@ public class TicketController {
                     "Ticket assigned to you: " + ticket.title(),
                     "TICKET_ASSIGNED", id);
         }
-        ticketDAO.updateTicketStatus(id, "In Progress", "", 0);
+        if (ticket != null && "Open".equals(ticket.status())) {
+            ticketDAO.updateTicketStatus(id, "In Progress", "",
+                    com.vaultdesk.server.security.AuthContext.currentSubjectId());
+        }
 
         Ticket all = ticketDAO.getTicketById(id);
 
@@ -326,7 +329,7 @@ public class TicketController {
         String reporterEmail = employee != null ? employee.email() : (user != null ? user.email() : null);
         String assigneeEmail = ticket.assignedTo() > 0 ? userDAO.getUserById(ticket.assignedTo()).email() : null;
 
-        emailService.sendTicketStatusEmail(reporterEmail, assigneeEmail, ticketNo, ticket.title(), reporterName, assignedTo, ticket.description(), ticket.status(),ticket.resolution() );
+        emailService.sendTicketAssignedEmail(reporterEmail, assigneeEmail, ticketNo, ticket.title(), ticket.description(), reporterName, assignedTo, all.status());
         return ResponseEntity.ok("Ticket assigned");
     }
 

@@ -231,7 +231,7 @@ public class SettingsView {
         usernameField.setPrefWidth(280);
 
         PasswordField passwordField = new PasswordField();
-        passwordField.setPromptText("SMTP password / app password");
+        passwordField.setPromptText("Leave blank to keep current password / write to add/update password");
         passwordField.setPrefWidth(280);
 
         TextField fromNameField = new TextField("VaultDesk");
@@ -393,6 +393,7 @@ public class SettingsView {
                         try {
                             ApiClient.delete(ConfigManager.getBaseUrl() + "/api/email-settings/recipients/" + id);
                             reload[0].run();
+                            ToastUtil.success("Added. Click Edit next to their name to choose which events they get.");
                         } catch (Exception ignored) {}
                     });
 
@@ -579,66 +580,6 @@ public class SettingsView {
         return row;
     }
 
-    private VBox buildRuleRow(String eventKey, String label, boolean enabled, boolean notifyReporter,
-                              Set<String> selectedTypes, Set<String> knownTypes) {
-        Label title = new Label(label);
-        title.setStyle("-fx-font-weight: bold; -fx-font-size: 13px;");
-
-        CheckBox enabledBox = new CheckBox("Send this notification");
-        enabledBox.setSelected(enabled);
-        CheckBox reporterBox = new CheckBox("Notify the person this event is about (ticket reporter, or the user resetting their password)");
-        reporterBox.setWrapText(true);
-        reporterBox.setSelected(notifyReporter);
-
-        HBox typeRow = new HBox(14);
-        Map<String, CheckBox> typeBoxes = new LinkedHashMap<>();
-        for (String type : knownTypes) {
-            CheckBox tb = new CheckBox(type);
-            tb.setSelected(selectedTypes.contains(type));
-            typeBoxes.put(type, tb);
-            typeRow.getChildren().add(tb);
-        }
-
-        Label statusLabel = new Label("");
-        statusLabel.setStyle("-fx-font-size: 11px;");
-
-        Button saveBtn = new Button("Save");
-        saveBtn.getStyleClass().add("btn-primary");
-        AnimationUtil.addHoverScale(saveBtn);
-        saveBtn.setOnAction(e -> {
-            List<String> types = new ArrayList<>();
-            for (Map.Entry<String, CheckBox> tb : typeBoxes.entrySet()) {
-                if (tb.getValue().isSelected()) types.add(tb.getKey());
-            }
-            StringBuilder json = new StringBuilder("{\"enabled\":" + enabledBox.isSelected()
-                    + ",\"notifyReporter\":" + reporterBox.isSelected() + ",\"notifyTypes\":[");
-            for (int i = 0; i < types.size(); i++) {
-                json.append("\"").append(types.get(i)).append("\"");
-                if (i < types.size() - 1) json.append(",");
-            }
-            json.append("]}");
-            try {
-                HttpResponse<String> resp = ApiClient.put(
-                        ConfigManager.getBaseUrl() + "/api/notification-rules/" + eventKey, json.toString());
-                statusLabel.setText(resp.statusCode() == 200 ? "✔ Saved" : "Error: " + resp.statusCode());
-                statusLabel.setStyle("-fx-text-fill: " + (resp.statusCode() == 200 ? "#3fb950" : "#f85149") + "; -fx-font-size: 11px;");
-            } catch (Exception ex) {
-                statusLabel.setText("Cannot connect: " + ex.getMessage());
-                statusLabel.setStyle("-fx-text-fill: #f85149; -fx-font-size: 11px;");
-            }
-        });
-
-        HBox actionRow = new HBox(12, saveBtn, statusLabel);
-        actionRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label alsoNotifyLabel = new Label("Also copy these groups:");
-        alsoNotifyLabel.getStyleClass().add("text-muted");
-        alsoNotifyLabel.setStyle("-fx-font-size: 11px;");
-        VBox row = new VBox(6, title, enabledBox, reporterBox, alsoNotifyLabel, typeRow, actionRow);
-        row.getStyleClass().add("surface-card");
-        row.setStyle("-fx-padding: 12; -fx-background-radius: 6;");
-        return row;
-    }
 
     private String extractInt(String json, String key) {
         String search = "\"" + key + "\":";

@@ -37,21 +37,31 @@ public class EmailService {
     /** Every notifiable event goes through here — the DB rule decides who actually gets it. */
     private void notifyForEvent(String eventKey, String reporterEmail, String assigneeEmail, String subject, String htmlBody) {
         NotificationRuleDAO.Rule rule = ruleDAO.getRule(eventKey);
-        if (rule == null || !rule.enabled()) return;
+        System.out.println("[Notify] " + eventKey + " -> rule: enabled=" + rule.enabled()
+                + ", reporter=" + rule.notifyReporter() + ", assignee=" + rule.notifyAssignee()
+                + " | reporterEmail=" + reporterEmail + ", assigneeEmail=" + assigneeEmail);
+        if (!rule.enabled()) {
+            System.out.println("[Notify]   skipped: rule disabled");
+            return;
+        }
 
         java.util.Set<String> alreadySent = new java.util.HashSet<>();
 
         if (rule.notifyReporter() && reporterEmail != null && !reporterEmail.isBlank()) {
+            System.out.println("[Notify]   sending to REPORTER: " + reporterEmail);
             send(reporterEmail, subject, htmlBody);
             alreadySent.add(reporterEmail.trim().toLowerCase());
         }
         if (rule.notifyAssignee() && assigneeEmail != null && !assigneeEmail.isBlank()
                 && alreadySent.add(assigneeEmail.trim().toLowerCase())) {
+            System.out.println("[Notify]   sending to ASSIGNEE: " + assigneeEmail);
             send(assigneeEmail, subject, htmlBody);
         }
         for (Map<String, Object> r : recipientDAO.getActiveSubscribers(eventKey)) {
             String email = (String) r.get("email");
             if (email == null || !alreadySent.add(email.trim().toLowerCase())) continue;
+            System.out.println("[Notify]   sending to SUBSCRIBER: " + email
+                    + " (subscribed_events=" + r.get("subscribed_events") + ")");
             send(email, subject, htmlBody);
         }
     }
@@ -129,6 +139,9 @@ public class EmailService {
         sender.setUsername(s.username());
         sender.setPassword(s.password());
         Properties props = sender.getJavaMailProperties();
+        props.put("mail.smtp.connectiontimeout", "10000");
+        props.put("mail.smtp.timeout", "15000");
+        props.put("mail.smtp.writetimeout", "15000");
         props.put("mail.smtp.auth", "true");
         props.put("mail.smtp.starttls.enable", "true");
         props.put("mail.smtp.ssl.trust", s.smtpHost());
@@ -186,6 +199,11 @@ public class EmailService {
 
     private String safe(String value) {
         return (value == null || value.isBlank()) ? "—" : value.trim();
+    }
+
+    private String esc(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
     private String field(String label, String value) {

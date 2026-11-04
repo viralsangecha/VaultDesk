@@ -543,9 +543,13 @@ public class DatabaseInitializer implements CommandLineRunner {
         """);
                 System.out.println("✔ notification_rules table ready.");
 
+        boolean assigneeColumnExisted = jdbc.queryForList("PRAGMA table_info(notification_rules)").stream()
+                .anyMatch(c -> "notify_assignee".equalsIgnoreCase((String) c.get("name")));
         addColumnIfMissing("notification_rules", "notify_assignee", "INTEGER DEFAULT 0");
-        jdbc.execute("UPDATE notification_rules SET notify_assignee = 1 WHERE event_key IN " +
-                "('TICKET_ASSIGNED','TICKET_STATUS_CHANGED','TICKET_AUTO_CLOSED')");
+        if (!assigneeColumnExisted) {
+            jdbc.execute("UPDATE notification_rules SET notify_assignee = 1 WHERE event_key IN " +
+                    "('TICKET_ASSIGNED','TICKET_STATUS_CHANGED','TICKET_AUTO_CLOSED')");
+        }
         jdbc.execute("""
             CREATE TABLE IF NOT EXISTS notification_groups (
                 id   INTEGER PRIMARY KEY AUTOINCREMENT,

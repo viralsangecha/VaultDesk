@@ -402,6 +402,21 @@ public class DashboardView {
                 stage.setScene(loginScene);
             }
         });
+        ApiClient.setOnUnauthorized(() -> {
+            if (permissionPoller != null) permissionPoller.stop();
+            bell.stopPolling();
+            SessionStore.clear();
+            SessionManager.get().logout();
+            Scene loginScene = new LoginView().getScene(stage);
+            ThemeManager.apply(loginScene);
+            stage.setScene(loginScene);
+            Alert expired = new Alert(Alert.AlertType.INFORMATION);
+            ThemeManager.applyToDialog(expired);
+            expired.setTitle("Session Ended");
+            expired.setHeaderText(null);
+            expired.setContentText("Your session is no longer valid (the server may have restarted). Please sign in again.");
+            expired.show();
+        });
 
         Scene scene = new Scene(mainLayout, 1200, 800);
         ThemeManager.apply(scene);
@@ -549,19 +564,18 @@ public class DashboardView {
             protected Void call() throws Exception {
                 HttpResponse<String> resp = ApiClient.get(
                         ConfigManager.getBaseUrl() + "/api/users/" + SessionManager.get().getUserId() + "/permissions");
+                if (resp.statusCode() != 200) return null;      // keep what we already have
                 String body = resp.body();
-                java.util.List<String> perms = new java.util.ArrayList<>();
                 String search = "\"permissions\":[";
                 int start = body.indexOf(search);
-                if (start != -1) {
-                    start += search.length();
-                    int end = body.indexOf("]", start);
-                    if (end != -1) {
-                        for (String item : body.substring(start, end).split(",")) {
-                            String cleaned = item.trim().replace("\"", "").trim();
-                            if (!cleaned.isEmpty()) perms.add(cleaned);
-                        }
-                    }
+                if (start == -1) return null;                    // unexpected body: not the same as "no permissions"
+                start += search.length();
+                int end = body.indexOf("]", start);
+                if (end == -1) return null;
+                java.util.List<String> perms = new java.util.ArrayList<>();
+                for (String item : body.substring(start, end).split(",")) {
+                    String cleaned = item.trim().replace("\"", "").trim();
+                    if (!cleaned.isEmpty()) perms.add(cleaned);
                 }
                 javafx.application.Platform.runLater(() -> PermissionManager.load(perms));
                 return null;
