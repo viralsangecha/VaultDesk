@@ -1,12 +1,12 @@
 package com.vaultdesk.server.controller;
 
-import com.vaultdesk.server.dao.EmailRecipientDAO;
 import com.vaultdesk.server.dao.EmailSettingsDAO;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.service.EmailService;
+import com.vaultdesk.server.service.NotificationRouter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -14,11 +14,11 @@ import java.util.Map;
 public class EmailSettingsController {
 
     private final EmailSettingsDAO settingsDAO;
-    private final EmailRecipientDAO recipientDAO;
+    private final EmailService emailService;
 
-    public EmailSettingsController(EmailSettingsDAO settingsDAO, EmailRecipientDAO recipientDAO) {
+    public EmailSettingsController(EmailSettingsDAO settingsDAO, EmailService emailService) {
         this.settingsDAO = settingsDAO;
-        this.recipientDAO = recipientDAO;
+        this.emailService = emailService;
     }
 
     private boolean isAdmin() {
@@ -57,33 +57,21 @@ public class EmailSettingsController {
         return ResponseEntity.ok("Saved");
     }
 
-    @GetMapping("/recipients")
-    public ResponseEntity<?> getRecipients() {
-        return ResponseEntity.ok(recipientDAO.getAllRecipients());
+    /** Sends a real test mail with the SAVED settings and reports the real reason if it fails. */
+    @PostMapping("/test")
+    public ResponseEntity<?> test(@RequestBody Map<String, String> body) {
+        if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can send a test mail.");
+        String to = body.get("to");
+        if (!NotificationRouter.isValid(to)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "That is not a valid email address."));
+        }
+        String error = emailService.sendTestMail(to.trim());
+        if (error == null) {
+            return ResponseEntity.ok(Map.of("success", true, "message", "Test mail sent to " + to.trim()));
+        }
+        return ResponseEntity.badRequest().body(Map.of("success", false, "message", error));
     }
 
-    @PostMapping("/recipients")
-    public ResponseEntity<?> addRecipient(@RequestBody Map<String, String> body) {
-        if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can manage recipients.");
-        recipientDAO.addRecipient(body.get("email"), body.getOrDefault("name", ""));
-        return ResponseEntity.status(201).body("Added");
-    }
-
-    @PutMapping("/recipients/{id}/subscriptions")
-    public ResponseEntity<?> updateSubscriptions(@PathVariable int id, @RequestBody Map<String, Object> body) {
-        if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can manage recipients.");
-        @SuppressWarnings("unchecked")
-        List<String> events = (List<String>) body.getOrDefault("eventKeys", List.of());
-        recipientDAO.updateSubscriptions(id, events);
-        return ResponseEntity.ok("Updated");
-    }
-
-    @DeleteMapping("/recipients/{id}")
-    public ResponseEntity<?> removeRecipient(@PathVariable int id) {
-        if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can manage recipients.");
-        recipientDAO.remove(id);
-        return ResponseEntity.ok("Removed");
-    }
     private String resolvePassword(String submitted) {
         if (submitted != null && !submitted.isEmpty()) return submitted;
         EmailSettingsDAO.EmailSettings current = settingsDAO.getSettings();

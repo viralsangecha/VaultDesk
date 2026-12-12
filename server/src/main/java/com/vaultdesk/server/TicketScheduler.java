@@ -2,8 +2,8 @@ package com.vaultdesk.server;
 
 import com.vaultdesk.server.dao.NotificationDAO;
 import com.vaultdesk.server.dao.TicketDAO;
-import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.service.EmailService;
+import com.vaultdesk.server.service.TicketMail;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -17,12 +17,14 @@ public class TicketScheduler {
     private final JdbcTemplate jdbc;
     private final NotificationDAO notificationDAO;
     private final EmailService emailService;
+    private final TicketDAO ticketDAO;
 
-    public TicketScheduler(JdbcTemplate jdbc,
-                           NotificationDAO notificationDAO, EmailService emailService) {
+    public TicketScheduler(JdbcTemplate jdbc, NotificationDAO notificationDAO,
+                           EmailService emailService, TicketDAO ticketDAO) {
         this.jdbc = jdbc;
         this.notificationDAO = notificationDAO;
         this.emailService = emailService;
+        this.ticketDAO = ticketDAO;
     }
 
     // Runs every day at midnight
@@ -31,17 +33,15 @@ public class TicketScheduler {
         System.out.println("Running auto-close job...");
 
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT t.*, e.name as reporter_name, e.email as reporter_email, u.full_name as engineer_name, u.email as engineer_email " +
-                        "FROM tickets t " +
-                        "LEFT JOIN employees e ON e.id = t.reported_by " +
+                "SELECT t.*, u.full_name AS engineer_name FROM tickets t " +
                         "LEFT JOIN users u ON u.id = t.assigned_to " +
                         "WHERE t.status = 'Resolved' " +
                         "AND t.closure_requested_at <= datetime('now','+5 hours','+30 minutes','-3 days')");
 
         for (Map<String, Object> row : rows) {
             int id = ((Number) row.get("id")).intValue();
-            int reportedBy = row.get("reported_by") != null
-                    ? ((Number) row.get("reported_by")).intValue() : 0;
+            int reportedBy = row.get("reported_by") != null ? ((Number) row.get("reported_by")).intValue() : 0;
+            int assignedTo = row.get("assigned_to") != null ? ((Number) row.get("assigned_to")).intValue() : 0;
             String title = (String) row.get("title");
 
             jdbc.update(
@@ -53,28 +53,34 @@ public class TicketScheduler {
                             "VALUES (?, 'Resolved', 'Closed', 0, datetime('now','+5 hours','+30 minutes'), 'Auto-closed after 3 days')",
                     id);
 
+            // in-app bells
+            String msg = "Your ticket '" + title + "' was automatically closed after 3 days.";
             if (reportedBy > 0) {
-                notificationDAO.notifyEmployee(reportedBy,
-                        "Your ticket '" + title + "' was automatically closed after 3 days.",
-                        "STATUS_CHANGED", id);
+                if ("USER".equals(ticketDAO.getReporterType(id))) {
+                    notificationDAO.notifyUser(reportedBy, msg, "STATUS_CHANGED", id);
+                } else {
+                    notificationDAO.notifyEmployee(reportedBy, msg, "STATUS_CHANGED", id);
+                }
             }
-
-            int assignedTo = row.get("assigned_to") != null
-                    ? ((Number) row.get("assigned_to")).intValue() : 0;
             if (assignedTo > 0) {
                 notificationDAO.notifyUser(assignedTo,
                         "Ticket '" + title + "' was automatically closed after 3 days.",
                         "STATUS_CHANGED", id);
             }
 
-            String reporterEmail = (String) row.get("reporter_email");
-            if (reporterEmail != null && !reporterEmail.isEmpty()) {
-                String reporterName = row.get("reporter_name") != null ? (String) row.get("reporter_name") : "Employee";
-                String ticketNo = (String) row.get("ticket_no");
-                String assigneeEmail = (String) row.get("engineer_email");
-                emailService.sendTicketAutoClosedToRecipients(reporterEmail, assigneeEmail, ticketNo, title, reporterName);
-            }
-
+            // mail: reporter + admins + assigned engineer, each with their own wording
+            TicketDAO.ReporterContact rc = ticketDAO.getReporterContact(id);
+            String engineerName = row.get("engineer_name") != null ? (String) row.get("engineer_name") : null;
+            emailService.sendTicketMail(
+                    TicketMail.of(TicketMail.Kind.AUTO_CLOSED, (String) row.get("ticket_no"), title)
+                            .description((String) row.get("description"))
+                            .category((String) row.get("category"))
+                            .priority((String) row.get("priority"))
+                            .status("Closed")
+                            .department((String) row.get("department"))
+                            .resolution((String) row.get("resolution"))
+                            .reporter(rc.name(), rc.email())
+                            .engineer(assignedTo, engineerName));
 
             System.out.println("Auto-closed ticket #" + id);
         }

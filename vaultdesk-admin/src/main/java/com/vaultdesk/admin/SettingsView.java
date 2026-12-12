@@ -1,7 +1,9 @@
 package com.vaultdesk.admin;
 
+import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 
@@ -13,6 +15,24 @@ public class SettingsView {
 
     private static final Preferences prefs =
             Preferences.userNodeForPackage(SettingsView.class);
+
+    private static final Map<String, String> RULE_LABELS = new LinkedHashMap<>();
+    static {
+        RULE_LABELS.put("TICKET_CREATED",           "Ticket Created");
+        RULE_LABELS.put("TICKET_ASSIGNED",          "Ticket Assigned to Engineer");
+        RULE_LABELS.put("TICKET_STATUS_CHANGED",    "Ticket Status Changed");
+        RULE_LABELS.put("TICKET_CLOSED",            "Ticket Closed (manual or auto)");
+        RULE_LABELS.put("TICKET_COMMENT",           "New Comment (OFF by default)");
+        RULE_LABELS.put("TICKET_REMINDER",          "Closure Reminder (day 2)");
+        RULE_LABELS.put("TICKET_SLA_BREACH",        "Ticket Past Its SLA");
+        RULE_LABELS.put("DAILY_SUMMARY",            "Daily Summary (8:00 AM)");
+        RULE_LABELS.put("PASSWORD_RESET_REQUESTED", "Password Reset Requested");
+        RULE_LABELS.put("PASSWORD_RESET_COMPLETED", "Password Reset Completed");
+    }
+    /** Events where "also mail the reporter / account owner" makes sense. */
+    private static final Set<String> REPORTER_EVENTS = Set.of(
+            "TICKET_CREATED", "TICKET_ASSIGNED", "TICKET_STATUS_CHANGED", "TICKET_CLOSED",
+            "TICKET_COMMENT", "PASSWORD_RESET_COMPLETED");
 
     public VBox getView() {
 
@@ -98,8 +118,13 @@ public class SettingsView {
                 panelHeader("Email Server (SMTP)"), buildEmailSection(),
                 new Separator(),
                 panelHeader("Notification Rules"),
-                subLabel("Configure exactly who gets notified for each event below."),
-                buildNotificationRulesSection());
+                subLabel("Switch each event on or off. Comment mail is OFF by default: switch it on here, then each person chooses it below."),
+                buildNotificationRulesSection(),
+                new Separator(),
+                panelHeader("Who Gets Mail"),
+                subLabel("People come straight from your users list, using their own email. " +
+                        "Right-click a person to choose which events they receive. Engineers can be limited to tickets assigned to them."),
+                buildPeopleSection());
     }
 
     private VBox buildSecurityPanel() {
@@ -324,167 +349,50 @@ public class SettingsView {
         grid.add(enabledBox, 1, 8);
         grid.add(statusLabel, 1, 9);
 
-        VBox recipientsBox = buildRecipientsSubsection();
-
-        return new VBox(14, grid, saveBtn, new Separator(), recipientsBox);
-    }
-
-    private VBox buildRecipientsSubsection() {
-        Label heading = new Label("People Who Get Notified");
-        heading.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
-        Label sub = new Label("Add anyone who should receive certain alerts, then click Edit next to their name to choose which events they hear about.");
-        sub.getStyleClass().add("text-muted");
-        sub.setStyle("-fx-font-size: 11px;");
-        sub.setWrapText(true);
-
-        VBox peopleList = new VBox(6);
-        Label loading = new Label("Loading...");
-        loading.getStyleClass().add("text-muted");
-        peopleList.getChildren().add(loading);
-
-        Map<String, String> eventLabels = ticketEventLabels(); // shared helper, see below
-
-        TextField emailField = new TextField();
-        emailField.setPromptText("email@company.com");
-        emailField.setPrefWidth(200);
-        TextField nameField = new TextField();
-        nameField.setPromptText("Display name (optional)");
-        nameField.setPrefWidth(160);
-        Label addError = new Label("");
-        addError.setStyle("-fx-text-fill: #f85149; -fx-font-size: 11px;");
-        Button addBtn = new Button("+ Add Person");
-        addBtn.getStyleClass().add("btn-primary");
-        AnimationUtil.addHoverScale(addBtn);
-
-        Runnable[] reload = new Runnable[1];
-        reload[0] = () -> {
-            peopleList.getChildren().clear();
-            try {
-                HttpResponse<String> resp = ApiClient.get(ConfigManager.getBaseUrl() + "/api/email-settings/recipients");
-                String body = resp.body().trim();
-                if (body.length() < 2 || body.equals("[]")) {
-                    Label none = new Label("No one added yet.");
-                    none.getStyleClass().add("text-muted");
-                    peopleList.getChildren().add(none);
+        Button testBtn = new Button("✉ Send Test Mail");
+        testBtn.getStyleClass().add("btn-export");
+        AnimationUtil.addHoverScale(testBtn);
+        testBtn.setOnAction(e -> {
+            TextInputDialog ask = new TextInputDialog();
+            ThemeManager.applyToDialog(ask);
+            ask.setTitle("Send Test Mail");
+            ask.setHeaderText("Sends a real test mail using the SAVED email settings.\nClick Save first if you just changed them.");
+            ask.setContentText("Send to:");
+            ask.showAndWait().ifPresent(addr -> {
+                String to = addr.trim();
+                if (!ValidationUtil.isValidEmail(to)) {
+                    showAlert("Send Test Mail", "Please enter a valid email address.");
                     return;
                 }
-                body = body.substring(1, body.length() - 1).trim();
-                for (String obj : body.split("\\},\\{")) {
-                    String cleaned = obj.replace("{", "").replace("}", "");
-                    int id = extractIntVal(cleaned, "id");
-                    String email = extractValue(cleaned, "email");
-                    String name = extractValue(cleaned, "name");
-                    String subsRaw = extractValue(cleaned, "subscribed_events");
-                    List<String> subs = subsRaw.isEmpty() ? List.of() : Arrays.asList(subsRaw.split(","));
-
-                    Label personLabel = new Label(name.isEmpty() ? email : name + " — " + email);
-                    personLabel.setStyle("-fx-font-size: 12px;");
-                    Label countLabel = new Label(subs.size() + " event" + (subs.size() == 1 ? "" : "s"));
-                    countLabel.getStyleClass().add("text-muted");
-                    countLabel.setStyle("-fx-font-size: 11px;");
-
-                    Button editBtn = new Button("Edit");
-                    editBtn.getStyleClass().add("btn-link-blue");
-                    editBtn.setOnAction(e -> showEditSubscriptionsDialog(id, email, subs, eventLabels, reload[0]));
-
-                    Button removeBtn = new Button("✕");
-                    removeBtn.getStyleClass().add("btn-link-red");
-                    removeBtn.setOnAction(e -> {
-                        try {
-                            ApiClient.delete(ConfigManager.getBaseUrl() + "/api/email-settings/recipients/" + id);
-                            reload[0].run();
-                            ToastUtil.success("Added. Click Edit next to their name to choose which events they get.");
-                        } catch (Exception ignored) {}
-                    });
-
-                    HBox row = new HBox(12, personLabel, countLabel, editBtn, removeBtn);
-                    row.setAlignment(Pos.CENTER_LEFT);
-                    row.getStyleClass().add("surface-card");
-                    row.setStyle("-fx-padding: 8 12; -fx-background-radius: 6;");
-                    peopleList.getChildren().add(row);
-                }
-            } catch (Exception ex) {
-                peopleList.getChildren().add(new Label("Could not load people."));
-            }
-        };
-        reload[0].run();
-
-        addBtn.setOnAction(e -> {
-            String email = emailField.getText().trim();
-            if (!ValidationUtil.isValidEmail(email)) {
-                addError.setText("Enter a valid email address.");
-                return;
-            }
-            addError.setText("");
-            try {
-                String body = "{\"email\":\"" + escapeJson(email) + "\",\"name\":\"" + escapeJson(nameField.getText().trim()) + "\"}";
-                ApiClient.post(ConfigManager.getBaseUrl() + "/api/email-settings/recipients", body);
-                emailField.clear();
-                nameField.clear();
-                reload[0].run();
-            } catch (Exception ignored) {}
+                testBtn.setDisable(true);
+                javafx.concurrent.Task<HttpResponse<String>> task = new javafx.concurrent.Task<>() {
+                    @Override
+                    protected HttpResponse<String> call() throws Exception {
+                        return ApiClient.post(ConfigManager.getBaseUrl() + "/api/email-settings/test",
+                                "{\"to\":\"" + escapeJson(to) + "\"}");
+                    }
+                };
+                task.setOnSucceeded(ev -> {
+                    testBtn.setDisable(false);
+                    HttpResponse<String> resp = task.getValue();
+                    if (resp.statusCode() == 200) {
+                        ToastUtil.success("Test mail sent to " + to);
+                    } else {
+                        String msg = extractValue(resp.body(), "message");
+                        showAlert("Test mail failed", msg.isEmpty() ? "Server returned " + resp.statusCode() : msg);
+                    }
+                });
+                task.setOnFailed(ev -> {
+                    testBtn.setDisable(false);
+                    showAlert("Test mail failed", "Cannot connect: " + task.getException().getMessage());
+                });
+                Thread t = new Thread(task);
+                t.setDaemon(true);
+                t.start();
+            });
         });
 
-        HBox addRow = new HBox(8, emailField, nameField, addBtn);
-        return new VBox(8, heading, sub, peopleList, addRow, addError);
-    }
-
-    private Map<String, String> ticketEventLabels() {
-        Map<String, String> labels = new LinkedHashMap<>();
-        labels.put("TICKET_CREATED", "Ticket Created");
-        labels.put("TICKET_ASSIGNED", "Ticket Assigned to Engineer");
-        labels.put("TICKET_STATUS_CHANGED", "Ticket Status Changed");
-        labels.put("TICKET_AUTO_CLOSED", "Ticket Auto-Closed (3-Day)");
-        labels.put("PASSWORD_RESET_REQUESTED", "Password Reset Requested");
-        labels.put("PASSWORD_RESET_COMPLETED", "Password Reset Completed");
-        return labels;
-    }
-
-    private void showEditSubscriptionsDialog(int recipientId, String email, List<String> currentSubs,
-                                             Map<String, String> eventLabels, Runnable reload) {
-        Dialog<ButtonType> dialog = new Dialog<>();
-        ThemeManager.applyToDialog(dialog);
-        dialog.setTitle("Subscriptions — " + email);
-        dialog.setHeaderText("Which events should this person hear about?");
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-
-        VBox checks = new VBox(8);
-        Map<String, CheckBox> boxes = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : eventLabels.entrySet()) {
-            CheckBox cb = new CheckBox(entry.getValue());
-            cb.setSelected(currentSubs.contains(entry.getKey()));
-            boxes.put(entry.getKey(), cb);
-            checks.getChildren().add(cb);
-        }
-        checks.setPadding(new Insets(10));
-        dialog.getDialogPane().setContent(checks);
-
-        Optional<ButtonType> result = dialog.showAndWait();
-        if (result.isPresent() && result.get() == ButtonType.OK) {
-            List<String> selected = new ArrayList<>();
-            for (Map.Entry<String, CheckBox> b : boxes.entrySet()) {
-                if (b.getValue().isSelected()) selected.add(b.getKey());
-            }
-            StringBuilder json = new StringBuilder("{\"eventKeys\":[");
-            for (int i = 0; i < selected.size(); i++) {
-                json.append("\"").append(selected.get(i)).append("\"");
-                if (i < selected.size() - 1) json.append(",");
-            }
-            json.append("]}");
-            try {
-                HttpResponse<String> resp = ApiClient.put(
-                        ConfigManager.getBaseUrl() + "/api/email-settings/recipients/" + recipientId + "/subscriptions",
-                        json.toString());
-                if (resp.statusCode() == 200) {
-                    ToastUtil.success("Subscriptions updated for " + email);
-                    reload.run();
-                } else {
-                    showAlert("Error", "Server returned " + resp.statusCode() + ":\n" + resp.body());
-                }
-            } catch (Exception ex) {
-                showAlert("Error", "Cannot connect: " + ex.getMessage());
-            }
-        }
+        return new VBox(14, grid, new HBox(10, saveBtn, testBtn));
     }
 
     private int extractIntVal(String json, String key) {
@@ -500,80 +408,81 @@ public class SettingsView {
 
     private VBox buildNotificationRulesSection() {
         VBox container = new VBox(10);
-        Label loading = new Label("Loading...");
-        loading.getStyleClass().add("text-muted");
-        container.getChildren().add(loading);
-
-        Map<String, String> eventLabels = new LinkedHashMap<>();
-        eventLabels.put("TICKET_CREATED", "Ticket Created");
-        eventLabels.put("TICKET_ASSIGNED", "Ticket Assigned to Engineer");
-        eventLabels.put("TICKET_STATUS_CHANGED", "Ticket Status Changed");
-        eventLabels.put("TICKET_AUTO_CLOSED", "Ticket Auto-Closed (3-Day)");
-        eventLabels.put("PASSWORD_RESET_REQUESTED", "Password Reset Requested");
-        eventLabels.put("PASSWORD_RESET_COMPLETED", "Password Reset Completed");
-
+        Map<String, boolean[]> rules = new HashMap<>(); // eventKey -> [enabled, notifyReporter]
         try {
             HttpResponse<String> resp = ApiClient.get(ConfigManager.getBaseUrl() + "/api/notification-rules");
-            String body = resp.body().trim();
-            Map<String, boolean[]> rules = new HashMap<>(); // eventKey -> [enabled, notifyReporter, notifyAssignee]
-            if (body.length() > 2) {
-                body = body.substring(1, body.length() - 1).trim();
-                for (String obj : body.split("\\},\\{")) {
-                    String cleaned = obj.replace("{", "").replace("}", "");
-                    String key = extractValue(cleaned, "eventKey");
-                    rules.put(key, new boolean[]{
-                            cleaned.contains("\"enabled\":true"),
-                            cleaned.contains("\"notifyReporter\":true"),
-                            cleaned.contains("\"notifyAssignee\":true")
-                    });
-                }
+            if (resp.statusCode() != 200) {
+                container.getChildren().add(new Label("Could not load notification rules (server returned " + resp.statusCode() + ")."));
+                return container;
             }
-
-            container.getChildren().clear();
-            for (Map.Entry<String, String> entry : eventLabels.entrySet()) {
-                boolean[] state = rules.getOrDefault(entry.getKey(), new boolean[]{true, true, false});
-                container.getChildren().add(buildRuleRow(entry.getKey(), entry.getValue(), state[0], state[1], state[2]));
+            for (String obj : jsonObjects(resp.body())) {
+                rules.put(extractValue(obj, "eventKey"), new boolean[]{
+                        obj.contains("\"enabled\":true"),
+                        obj.contains("\"notifyReporter\":true")});
             }
         } catch (Exception ex) {
-            container.getChildren().setAll(new Label("Could not load notification rules: " + ex.getMessage()));
+            container.getChildren().add(new Label("Could not load notification rules: " + ex.getMessage()));
+            return container;
         }
 
+        for (Map.Entry<String, String> entry : RULE_LABELS.entrySet()) {
+            String key = entry.getKey();
+            boolean[] st = rules.getOrDefault(key,
+                    new boolean[]{!key.equals("TICKET_COMMENT"), REPORTER_EVENTS.contains(key) || key.equals("TICKET_REMINDER")});
+            container.getChildren().add(buildRuleRow(key, entry.getValue(), st[0], st[1]));
+        }
         return container;
     }
 
-    private HBox buildRuleRow(String eventKey, String label, boolean enabled, boolean notifyReporter, boolean notifyAssignee) {
+    private HBox buildRuleRow(String eventKey, String label, boolean enabled, boolean notifyReporter) {
         Label title = new Label(label);
         title.setStyle("-fx-font-weight: bold; -fx-font-size: 13px;");
-        title.setPrefWidth(200);
+        title.setPrefWidth(250);
+        title.setMinWidth(250);
 
         CheckBox enabledBox = new CheckBox("Send this email");
         enabledBox.setSelected(enabled);
-        CheckBox reporterBox = new CheckBox("Notify the reporter");
-        reporterBox.setSelected(notifyReporter);
-        CheckBox assigneeBox = new CheckBox("Notify the assigned engineer");
-        assigneeBox.setSelected(notifyAssignee);
 
-        Label statusLabel = new Label("");
-        statusLabel.setStyle("-fx-font-size: 11px;");
+        boolean reporterOnly = eventKey.equals("TICKET_REMINDER");
+        CheckBox reporterBox = null;
+        Node reporterNode;
+        if (reporterOnly) {
+            Label l = new Label("Only the reporter receives this");
+            l.getStyleClass().add("text-muted");
+            reporterNode = l;
+        } else if (REPORTER_EVENTS.contains(eventKey)) {
+            reporterBox = new CheckBox(eventKey.equals("PASSWORD_RESET_COMPLETED")
+                    ? "Notify the account owner" : "Notify the reporter");
+            reporterBox.setSelected(notifyReporter);
+            reporterNode = reporterBox;
+        } else {
+            Label l = new Label("People only (choose below)");
+            l.getStyleClass().add("text-muted");
+            reporterNode = l;
+        }
+        reporterNode.setStyle(reporterNode.getStyle() + "-fx-min-width: 200;");
 
+        final CheckBox reporterBoxFinal = reporterBox;
         Button saveBtn = new Button("Save");
         saveBtn.getStyleClass().add("btn-primary");
         AnimationUtil.addHoverScale(saveBtn);
         saveBtn.setOnAction(e -> {
-            String json = "{\"enabled\":" + enabledBox.isSelected()
-                    + ",\"notifyReporter\":" + reporterBox.isSelected()
-                    + ",\"notifyAssignee\":" + assigneeBox.isSelected() + "}";
+            boolean reporter = reporterOnly || (reporterBoxFinal != null && reporterBoxFinal.isSelected());
+            String json = "{\"enabled\":" + enabledBox.isSelected() + ",\"notifyReporter\":" + reporter + "}";
             try {
-                HttpResponse<String> resp = ApiClient.put(ConfigManager.getBaseUrl() + "/api/notification-rules/" + eventKey, json);
-                statusLabel.setText(resp.statusCode() == 200 ? "✔ Saved" : "Error: " + resp.statusCode());
-                statusLabel.setStyle("-fx-text-fill: " + (resp.statusCode() == 200 ? "#3fb950" : "#f85149") + ";");
+                HttpResponse<String> resp = ApiClient.put(
+                        ConfigManager.getBaseUrl() + "/api/notification-rules/" + eventKey, json);
+                if (resp.statusCode() == 200) {
+                    ToastUtil.success("Saved: " + label);
+                } else {
+                    showAlert("Error", "Server returned " + resp.statusCode() + ":\n" + resp.body());
+                }
             } catch (Exception ex) {
-                statusLabel.setText("Cannot connect.");
-                statusLabel.setStyle("-fx-text-fill: #f85149;");
+                showAlert("Error", "Cannot connect: " + ex.getMessage());
             }
         });
 
-        HBox row = new HBox(16, title, enabledBox, reporterBox, assigneeBox, saveBtn, statusLabel);
+        HBox row = new HBox(16, title, enabledBox, reporterNode, saveBtn);
         row.setAlignment(Pos.CENTER_LEFT);
         row.getStyleClass().add("surface-card");
         row.setStyle("-fx-padding: 10 14; -fx-background-radius: 8;");
@@ -601,6 +510,174 @@ public class SettingsView {
     private String jsonEscape(String s) {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    // ═════════════════════════════════════════════════════
+    //  WHO GETS MAIL — users straight from the users table
+    // ═════════════════════════════════════════════════════
+
+    /** Splits a JSON array of flat objects into their inner text. Returns an empty list for anything that is not an array. */
+    private List<String> jsonObjects(String body) {
+        List<String> result = new ArrayList<>();
+        if (body == null) return result;
+        String b = body.trim();
+        if (!b.startsWith("[") || b.length() < 2) return result;
+        b = b.substring(1, b.length() - 1).trim();
+        if (b.isEmpty()) return result;
+        for (String obj : b.split("\\},\\s*\\{")) {
+            result.add(obj.replace("{", "").replace("}", ""));
+        }
+        return result;
+    }
+
+    private VBox buildPeopleSection() {
+        // row = [id, fullName, username, role, email, emailOk("1"/"0"), prefCount]
+        TableView<String[]> table = new TableView<>();
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        table.setPrefHeight(280);
+
+        TableColumn<String[], String> nameCol = new TableColumn<>("Name");
+        nameCol.setCellValueFactory(d -> new SimpleStringProperty(
+                d.getValue()[1].isEmpty() ? d.getValue()[2] : d.getValue()[1]));
+
+        TableColumn<String[], String> userCol = new TableColumn<>("Username");
+        userCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue()[2]));
+
+        TableColumn<String[], String> roleCol = new TableColumn<>("Role");
+        roleCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue()[3]));
+
+        TableColumn<String[], String> emailCol = new TableColumn<>("Email");
+        emailCol.setCellValueFactory(d -> {
+            String[] r = d.getValue();
+            if (r[4].isEmpty()) return new SimpleStringProperty("— no email —");
+            return new SimpleStringProperty("1".equals(r[5]) ? r[4] : r[4] + "  (invalid)");
+        });
+        emailCol.setCellFactory(col -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setStyle(""); return; }
+                setText(item);
+                setStyle(item.startsWith("—") || item.endsWith("(invalid)")
+                        ? "-fx-text-fill: #f85149; -fx-font-weight: bold;" : "");
+            }
+        });
+
+        TableColumn<String[], String> eventsCol = new TableColumn<>("Mail Events");
+        eventsCol.setCellValueFactory(d -> {
+            int n = 0;
+            try { n = Integer.parseInt(d.getValue()[6].trim()); } catch (Exception ignored) {}
+            return new SimpleStringProperty(n == 0 ? "None" : n + (n == 1 ? " event" : " events"));
+        });
+        eventsCol.setCellFactory(col -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setStyle(""); return; }
+                setText(item);
+                setStyle("None".equals(item) ? "-fx-text-fill: #8b949e;" : "-fx-text-fill: #3fb950; -fx-font-weight: bold;");
+            }
+        });
+
+        table.getColumns().addAll(nameCol, userCol, roleCol, emailCol, eventsCol);
+
+        table.setRowFactory(tv -> {
+            TableRow<String[]> row = new TableRow<>();
+            ContextMenu menu = new ContextMenu();
+            MenuItem editItem = new MenuItem("✉ Edit Mail Events");
+            editItem.setOnAction(e -> showMailEventsDialog(row.getItem(), table));
+            MenuItem clearItem = new MenuItem("🚫 Remove All Mail Events");
+            clearItem.setOnAction(e -> clearMailEvents(row.getItem(), table));
+            MenuItem refreshItem = new MenuItem("↻ Refresh");
+            refreshItem.setOnAction(e -> loadPeople(table));
+            menu.getItems().addAll(editItem, clearItem, new SeparatorMenuItem(), refreshItem);
+            row.contextMenuProperty().bind(
+                    javafx.beans.binding.Bindings.when(row.emptyProperty())
+                            .then((ContextMenu) null)
+                            .otherwise(menu));
+            row.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2 && !row.isEmpty()) showMailEventsDialog(row.getItem(), table);
+            });
+            return row;
+        });
+
+        ContextMenu tableMenu = new ContextMenu();
+        MenuItem refreshAll = new MenuItem("↻ Refresh");
+        refreshAll.setOnAction(e -> loadPeople(table));
+        tableMenu.getItems().add(refreshAll);
+        table.setContextMenu(tableMenu);
+
+        Label hint = new Label("Right-click a person (or double-click) to choose their mail events. " +
+                "To change someone's email address, edit the user in Users.");
+        hint.getStyleClass().add("text-muted");
+        hint.setStyle("-fx-font-size: 11px;");
+        hint.setWrapText(true);
+
+        loadPeople(table);
+
+        VBox wrapper = new VBox(table);
+        wrapper.getStyleClass().add("table-wrapper");
+        VBox.setVgrow(table, Priority.ALWAYS);
+        return new VBox(8, hint, wrapper);
+    }
+
+    private void loadPeople(TableView<String[]> table) {
+        table.getItems().clear();
+        try {
+            HttpResponse<String> resp = ApiClient.get(ConfigManager.getBaseUrl() + "/api/mail-prefs/users");
+            if (resp.statusCode() == 403) {
+                table.setPlaceholder(new Label("Only administrators can manage who receives mail."));
+                return;
+            }
+            if (resp.statusCode() != 200) {
+                table.setPlaceholder(new Label("Could not load users (server returned " + resp.statusCode() + ")."));
+                return;
+            }
+            for (String obj : jsonObjects(resp.body())) {
+                table.getItems().add(new String[]{
+                        extractValue(obj, "id"),
+                        extractValue(obj, "fullName"),
+                        extractValue(obj, "username"),
+                        extractValue(obj, "role"),
+                        extractValue(obj, "email"),
+                        obj.contains("\"emailOk\":true") ? "1" : "0",
+                        extractValue(obj, "prefCount")
+                });
+            }
+            if (table.getItems().isEmpty()) table.setPlaceholder(new Label("No active users."));
+        } catch (Exception ex) {
+            table.setPlaceholder(new Label("Could not load users: " + ex.getMessage()));
+        }
+    }
+
+    private void clearMailEvents(String[] person, TableView<String[]> table) {
+        if (person == null) return;
+        String display = person[1].isEmpty() ? person[2] : person[1];
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        ThemeManager.applyToDialog(confirm);
+        confirm.setTitle("Remove Mail Events");
+        confirm.setHeaderText(null);
+        confirm.setContentText("Remove all mail events for " + display + "?\nThey will stop receiving VaultDesk emails.");
+        confirm.showAndWait().ifPresent(btn -> {
+            if (btn != ButtonType.OK) return;
+            try {
+                HttpResponse<String> resp = ApiClient.put(
+                        ConfigManager.getBaseUrl() + "/api/mail-prefs/users/" + person[0], "{\"prefs\":{}}");
+                if (resp.statusCode() == 200) {
+                    ToastUtil.success("Mail events removed for " + display);
+                    loadPeople(table);
+                } else {
+                    showAlert("Error", "Server returned " + resp.statusCode() + ":\n" + resp.body());
+                }
+            } catch (Exception ex) {
+                showAlert("Error", "Cannot connect: " + ex.getMessage());
+            }
+        });
+    }
+
+    private void showMailEventsDialog(String[] person, TableView<String[]> peopleTable) {
+        if (person == null) return;
+        MailEventsDialog.show(Integer.parseInt(person[0].trim()), () -> loadPeople(peopleTable));
     }
 
     // ── Appearance section ────────────────────────────────

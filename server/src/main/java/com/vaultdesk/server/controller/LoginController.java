@@ -62,8 +62,6 @@ public class LoginController {
                         user.id(), user.id(),
                         "Login: " + user.username());
             } catch (Exception ignored) {}
-            logActivity(user.id(), "LOGIN", "users", user.id(),
-                    "User logged in: " + user.username());
             List<String> permissions =
                     permissionDAO.getPermissions(user.id());
             String token = tokenStore.issue(user.id(), "ADMIN", user.role());
@@ -111,14 +109,5 @@ public class LoginController {
             ));
         }
         return ResponseEntity.status(401).build();
-    }
-    private void logActivity(int userId, String action,
-                             String tableName, int recordId,
-                             String details) {
-        try {
-            // Use a direct JDBC call
-            // LoginController doesn't have JdbcTemplate
-            // so we skip logging here and rely on other controllers
-        } catch (Exception e) { }
     }
 }

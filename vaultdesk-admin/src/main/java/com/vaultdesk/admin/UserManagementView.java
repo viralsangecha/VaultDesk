@@ -40,6 +40,10 @@ public class UserManagementView {
             permItem.setOnAction(e -> showPermissionDialog(row.getItem()));
             rowMenu.getItems().add(permItem);
 
+            MenuItem mailItem = new MenuItem("✉ Mail Events");
+            mailItem.setOnAction(e -> MailEventsDialog.show(row.getItem().getId(), null));
+            rowMenu.getItems().add(mailItem);
+
             MenuItem toggleItem = new MenuItem();
             rowMenu.getItems().add(toggleItem);
             rowMenu.setOnShowing(ev -> {
@@ -154,7 +158,7 @@ public class UserManagementView {
         addBtn.setOnAction(e -> showAddDialog(table));
         AnimationUtil.addHoverScale(addBtn);
 
-        Label rightClickHint = new Label("Right-click a row for Edit / Permissions / Deactivate.");
+        Label rightClickHint = new Label("Right-click a row for Edit / Permissions / Mail Events / Deactivate.");
         rightClickHint.getStyleClass().add("text-muted");
         rightClickHint.setStyle("-fx-font-size: 11px;");
         HBox topBar = new HBox(10, addBtn, rightClickHint);

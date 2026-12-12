@@ -5,6 +5,7 @@ import com.vaultdesk.server.model.Asset;
 import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.model.TicketRequest;
 import com.vaultdesk.server.service.EmailService;
+import com.vaultdesk.server.service.TicketMail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -54,39 +55,39 @@ public class EmployeePortalController {
     // ── Raise Ticket ──────────────────────────────────────
     @PostMapping("/tickets")
     public ResponseEntity<?> raiseTicket(@RequestBody TicketRequest request) {
-        // ── Derive department + systemno server-side ─────────
         String department = employeeDAO.getDepartmentNameForEmployee(request.reportedBy());
-        int assetId = request.assetId();
 
-        ticketDAO.saveTicket(
+        // saveTicket returns the ticket number, so we load exactly THIS ticket
+        String ticketNo = ticketDAO.saveTicket(
                 request.title(), request.description(),
                 request.category(), request.priority(),
-                request.reportedBy(), department, assetId);
-        List<Ticket> all = ticketDAO.getAllTickets();
-        int newTicketId = all != null && !all.isEmpty()
-                ? all.get(0).id() : 0;
+                request.reportedBy(), department, request.assetId(), "EMPLOYEE");
+        Ticket created = ticketDAO.getTicketByNo(ticketNo);
+        int newId = created != null ? created.id() : 0;
 
-        // ── Notify all admins ─────────────────────────────
+        // in-app bell for admins
         notificationDAO.notifyAllAdmins(jdbc,
                 "New ticket from employee: " + request.title(),
-                "TICKET_CREATED", 0);
+                "TICKET_CREATED", newId);
 
-        String ticketNo = (all != null && !all.isEmpty()) ? all.get(0).ticketNo() : "N/A";
+        // the reporter here is ALWAYS an employee
+        var employee = employeeDAO.getEmployeeById(request.reportedBy());
+        emailService.sendTicketMail(
+                TicketMail.of(TicketMail.Kind.CREATED, ticketNo, request.title())
+                        .description(request.description())
+                        .category(request.category())
+                        .priority(request.priority())
+                        .status("Open")
+                        .department(department)
+                        .reporter(employee != null ? employee.name() : "Unknown",
+                                employee != null ? employee.email() : null));
 
-        var employee = employeeDAO
-                .getEmployeeById(request.reportedBy());
-        var user = userDAO
-                .getUserById(request.reportedBy());
-
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String reporterEmail = employee != null ? employee.email() : (user != null ? user.email() : null);
-        emailService.sendTicketCreatedEmail(reporterEmail, ticketNo, request.title(), request.description(), reporterName);
-
-        return ResponseEntity.status(201).body("Ticket raised");
+        return ResponseEntity.status(201).body(Map.of(
+                "success", true,
+                "message", "Ticket raised",
+                "id", newId,
+                "ticketNo", ticketNo
+        ));
     }
 
     // ── My Assets ─────────────────────────────────────────

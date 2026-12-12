@@ -4,11 +4,11 @@ import com.vaultdesk.server.dao.*;
 import com.vaultdesk.server.model.Asset;
 import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.model.TicketRequest;
-import com.vaultdesk.server.security.AuthContext;
 import com.vaultdesk.server.service.EmailService;
+import com.vaultdesk.server.service.TicketMail;
+import com.vaultdesk.server.service.TicketMail.Kind;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.SqlOutParameter;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -32,17 +32,60 @@ public class TicketController {
     public TicketController(TicketDAO ticketDAO,
                             NotificationDAO notificationDAO,
                             UserDAO userDAO,
-                            JdbcTemplate jdbc, EmailService emailService, EmployeeDAO employeeDAO, AssetDAO assetDAO, AssetLinkDAO assetLinkDAO) {
+                            JdbcTemplate jdbc, EmailService emailService, EmployeeDAO employeeDAO,
+                            AssetDAO assetDAO, AssetLinkDAO assetLinkDAO) {
         this.ticketDAO        = ticketDAO;
         this.notificationDAO  = notificationDAO;
         this.userDAO          = userDAO;
         this.jdbc             = jdbc;
-        this.emailService = emailService;
-        this.employeeDAO = employeeDAO;
-        this.assetDAO=assetDAO;
-        this.assetLinkDAO = assetLinkDAO;
+        this.emailService     = emailService;
+        this.employeeDAO      = employeeDAO;
+        this.assetDAO         = assetDAO;
+        this.assetLinkDAO     = assetLinkDAO;
     }
 
+    // ── Helpers ───────────────────────────────────────────────────
+
+    private String engineerName(int userId) {
+        if (userId <= 0) return "Unassigned";
+        var u = userDAO.getUserById(userId);
+        return u != null ? u.fullName() : "Unassigned";
+    }
+
+    /** Builds a mail carrying EVERYTHING about the ticket as it is right now. Reporter comes from the right table. */
+    private TicketMail mailFor(Kind kind, Ticket t) {
+        TicketDAO.ReporterContact rc = ticketDAO.getReporterContact(t.id());
+        return TicketMail.of(kind, t.ticketNo(), t.title())
+                .description(t.description())
+                .category(t.category())
+                .priority(t.priority())
+                .status(t.status())
+                .department(t.department())
+                .reporter(rc.name(), rc.email())
+                .engineer(t.assignedTo(), t.assignedTo() > 0 ? engineerName(t.assignedTo()) : null);
+    }
+
+    /** In-app bell for the reporter, sent to the right table (employee or staff user). */
+    private void notifyReporterInApp(Ticket t, String message, String type) {
+        if (t.reportedBy() <= 0) return;
+        if ("USER".equals(ticketDAO.getReporterType(t.id()))) {
+            notificationDAO.notifyUser(t.reportedBy(), message, type, t.id());
+        } else {
+            notificationDAO.notifyEmployee(t.reportedBy(), message, type, t.id());
+        }
+    }
+
+    private String departmentOfUser(int userId) {
+        try {
+            return jdbc.queryForObject(
+                    "SELECT d.name FROM users u JOIN departments d ON d.id = u.dept_id WHERE u.id = ?",
+                    String.class, userId);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ── Reads (unchanged) ─────────────────────────────────────────
     @GetMapping
     public ResponseEntity<?> getalltickets() {
         return ResponseEntity.ok(ticketDAO.getAllTickets());
@@ -70,8 +113,8 @@ public class TicketController {
     }
 
     @GetMapping("/assignee/{userId}/department/{seldeptId}")
-    public ResponseEntity<?> getticketbyassign(@PathVariable int userId,@PathVariable int seldeptId) {
-        List<Ticket> ticket = ticketDAO.getTicketsByAssigneeByDept(userId,seldeptId);
+    public ResponseEntity<?> getticketbyassign(@PathVariable int userId, @PathVariable int seldeptId) {
+        List<Ticket> ticket = ticketDAO.getTicketsByAssigneeByDept(userId, seldeptId);
         if (ticket == null) return ResponseEntity.notFound().build();
         return ResponseEntity.ok(ticket);
     }
@@ -106,107 +149,9 @@ public class TicketController {
         return ResponseEntity.ok(ticketDAO.getTicketsByDept(deptId));
     }
 
-    // ── Comments ──────────────────────────────────────────
     @GetMapping("/{id}/comments")
     public ResponseEntity<?> getComments(@PathVariable int id) {
         return ResponseEntity.ok(ticketDAO.getComments(id));
-    }
-
-    private void logActivity(int userId, String action,
-                             String tableName, int recordId,
-                             String details) {
-        try {
-            jdbc.update(
-                    "INSERT INTO activity_log " +
-                            "(user_id, action, table_name, " +
-                            "record_id, details, logged_at) " +
-                            "VALUES (?, ?, ?, ?, ?, datetime('now'))",
-                    userId, action, tableName, recordId, details);
-        } catch (Exception e) {
-            System.out.println("Activity log error: " + e.getMessage());
-        }
-    }
-    @PostMapping
-    public ResponseEntity<?> savetickets(@RequestBody TicketRequest request) {
-        String department = employeeDAO.getDepartmentNameForEmployee(request.reportedBy());
-        ticketDAO.saveTicket(request.title(), request.description(),
-                request.category(), request.priority(),
-                request.reportedBy(), department, request.assetId());
-
-        Integer newId = null;
-        List<Ticket> recent = ticketDAO.getAllTickets();
-        String ticketNo = "";
-        for (Ticket t : recent) {
-            if (t.reportedBy() == request.reportedBy()
-                    && t.title().equals(request.title())) {
-                newId = t.id();
-                ticketNo = t.ticketNo();
-                break;
-            }
-        }
-
-        var employee = employeeDAO.getEmployeeById(request.reportedBy());
-        var user = userDAO.getUserById(request.reportedBy());
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String reporterEmail = employee != null ? employee.email() : (user != null ? user.email() : null);
-
-        emailService.sendTicketCreatedEmail(reporterEmail, ticketNo, request.title(), request.description(), reporterName);
-
-        return ResponseEntity.status(201).body(Map.of(
-                "success", true,
-                "message", "Ticket created",
-                "id", newId != null ? newId : 0,
-                "ticketNo", ticketNo
-        ));
-    }
-
-    @PutMapping("/{id}/status")
-    public ResponseEntity<?> updateticketstatus(
-            @PathVariable int id,
-            @RequestParam String status,
-            @RequestParam(required = false, defaultValue = "") String resolution) {
-
-        Ticket ticket = ticketDAO.getTicketById(id);
-        if (ticket == null) return ResponseEntity.notFound().build();
-
-        if (ticket.assignedTo() <= 0) {
-            return ResponseEntity.badRequest()
-                    .body("Ticket must be assigned to an engineer before its status can be changed.");
-        }
-
-        int changedBy = com.vaultdesk.server.security.AuthContext.currentSubjectId();
-        int rows = ticketDAO.updateTicketStatus(id, status, resolution, changedBy);
-        if (rows == 0) return ResponseEntity.notFound().build();
-
-        if (ticket.reportedBy() > 0) {
-            notificationDAO.notifyEmployee(ticket.reportedBy(),
-                    "Your ticket status changed to: " + status,
-                    "STATUS_CHANGED", id);
-        }
-
-        var employee = employeeDAO.getEmployeeById(ticket.reportedBy());
-        var user = userDAO.getUserById(ticket.reportedBy());
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String reporteremail = employee != null ? employee.email() : (user != null ? user.email() : null);
-
-        String assignedTo = ticket.assignedTo() > 0
-                ? userDAO.getUserById(ticket.assignedTo()).fullName()
-                : "Unassigned";
-
-        String ticketNo = ticket.ticketNo();
-
-        String assigneeEmail = ticket.assignedTo() > 0 ? userDAO.getUserById(ticket.assignedTo()).email() : null;
-        emailService.sendTicketStatusEmail(reporteremail, assigneeEmail, ticketNo, ticket.title(), reporterName, assignedTo, ticket.description(), status, resolution);
-
-        return ResponseEntity.ok("Status updated");
     }
 
     @GetMapping("/{id}/history")
@@ -230,116 +175,137 @@ public class TicketController {
         return ResponseEntity.ok(result);
     }
 
+    @GetMapping("/pending-closure/reporter/{employeeId}")
+    public ResponseEntity<?> getPendingClosure(@PathVariable int employeeId) {
+        return ResponseEntity.ok(ticketDAO.getTicketsPendingClosure(employeeId));
+    }
+
+    @GetMapping("/asset/{assetId}")
+    public ResponseEntity<?> getByAsset(@PathVariable int assetId) {
+        return ResponseEntity.ok(ticketDAO.getTicketsByAsset(assetId));
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  EVENT 1 — CREATE (admin app: the reporter is a staff USER)
+    // ══════════════════════════════════════════════════════════════
+    @PostMapping
+    public ResponseEntity<?> savetickets(@RequestBody TicketRequest request) {
+        String department = departmentOfUser(request.reportedBy());
+        String ticketNo = ticketDAO.saveTicket(request.title(), request.description(),
+                request.category(), request.priority(),
+                request.reportedBy(), department, request.assetId(), "USER");
+
+        Ticket created = ticketDAO.getTicketByNo(ticketNo);
+        if (created != null) {
+            emailService.sendTicketMail(mailFor(Kind.CREATED, created));
+        }
+        return ResponseEntity.status(201).body(Map.of(
+                "success", true,
+                "message", "Ticket created",
+                "id", created != null ? created.id() : 0,
+                "ticketNo", ticketNo
+        ));
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  EVENT 2 — STATUS CHANGE (mail only if the status really changed)
+    // ══════════════════════════════════════════════════════════════
+    @PutMapping("/{id}/status")
+    public ResponseEntity<?> updateticketstatus(
+            @PathVariable int id,
+            @RequestParam String status,
+            @RequestParam(required = false, defaultValue = "") String resolution) {
+
+        Ticket before = ticketDAO.getTicketById(id);
+        if (before == null) return ResponseEntity.notFound().build();
+
+        if (before.assignedTo() <= 0) {
+            return ResponseEntity.badRequest()
+                    .body("Ticket must be assigned to an engineer before its status can be changed.");
+        }
+
+        int changedBy = com.vaultdesk.server.security.AuthContext.currentSubjectId();
+        int rows = ticketDAO.updateTicketStatus(id, status, resolution, changedBy);
+        if (rows == 0) return ResponseEntity.notFound().build();
+
+        Ticket after = ticketDAO.getTicketById(id);
+        if (after == null) return ResponseEntity.ok("Status updated");
+
+        if (!after.status().equals(before.status())) {
+            notifyReporterInApp(after, "Your ticket status changed to: " + after.status(), "STATUS_CHANGED");
+
+            Kind kind = "Closed".equalsIgnoreCase(after.status()) ? Kind.CLOSED : Kind.STATUS;
+            emailService.sendTicketMail(mailFor(kind, after).resolution(after.resolution()));
+        }
+        return ResponseEntity.ok("Status updated");
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  EVENT 3 — ASSIGN (mail only if the engineer actually changed)
+    // ══════════════════════════════════════════════════════════════
+    @PutMapping("/{id}/assign")
+    public ResponseEntity<?> assignticket(
+            @PathVariable int id,
+            @RequestParam int userId) {
+
+        Ticket before = ticketDAO.getTicketById(id);
+        if (before == null) return ResponseEntity.notFound().build();
+
+        int rows = ticketDAO.assignTicket(id, userId);
+        if (rows == 0) return ResponseEntity.notFound().build();
+
+        if ("Open".equals(before.status())) {
+            ticketDAO.updateTicketStatus(id, "In Progress", "",
+                    com.vaultdesk.server.security.AuthContext.currentSubjectId());
+        }
+
+        Ticket after = ticketDAO.getTicketById(id);
+        if (after == null) return ResponseEntity.ok("Ticket assigned");
+
+        if (before.assignedTo() != userId) {
+            notificationDAO.notifyUser(userId, "Ticket assigned to you: " + after.title(),
+                    "TICKET_ASSIGNED", id);
+            emailService.sendTicketMail(mailFor(Kind.ASSIGNED, after));
+        }
+        return ResponseEntity.ok("Ticket assigned");
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  EVENT 4 — REPORTER APPROVES CLOSURE
+    // ══════════════════════════════════════════════════════════════
     @PutMapping("/{id}/approve-closure")
     public ResponseEntity<?> approveClosure(@PathVariable int id) {
         int rows = ticketDAO.approveClosure(id);
         if (rows == 0) return ResponseEntity.notFound().build();
 
-        Ticket ticket = ticketDAO.getTicketById(id);
-        if (ticket == null) return ResponseEntity.notFound().build();
+        Ticket after = ticketDAO.getTicketById(id);
+        if (after == null) return ResponseEntity.notFound().build();
 
-        var employee = employeeDAO.getEmployeeById(ticket.reportedBy());
-        var user = userDAO.getUserById(ticket.reportedBy());
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String assignedTo = ticket.assignedTo() > 0
-                ? userDAO.getUserById(ticket.assignedTo()).fullName()
-                : "Unassigned";
-        String ticketNo = ticket.ticketNo();
-
-        String reporteremail = employee != null ? employee.email() : (user != null ? user.email() : null);
-        String assigneeEmail = ticket.assignedTo() > 0 ? userDAO.getUserById(ticket.assignedTo()).email() : null;
-        emailService.sendTicketStatusEmail(reporteremail, assigneeEmail, ticketNo, ticket.title(), reporterName, assignedTo, ticket.description(), ticket.status(),ticket.resolution());
-
+        emailService.sendTicketMail(mailFor(Kind.CLOSED, after).resolution(after.resolution()));
         return ResponseEntity.ok("Ticket closed");
     }
 
+    // ══════════════════════════════════════════════════════════════
+    //  EVENT 5 — REPORTER DENIES CLOSURE (ticket goes back to In Progress)
+    // ══════════════════════════════════════════════════════════════
     @PutMapping("/{id}/deny-closure")
     public ResponseEntity<?> denyClosure(@PathVariable int id, @RequestBody Map<String, String> body) {
         String reason = body.get("reason");
         int rows = ticketDAO.denyClosure(id, reason);
         if (rows == 0) return ResponseEntity.notFound().build();
 
-        Ticket ticket = ticketDAO.getTicketById(id);
-        if (ticket == null) return ResponseEntity.notFound().build();
+        Ticket after = ticketDAO.getTicketById(id);
+        if (after == null) return ResponseEntity.notFound().build();
 
-        if (ticket.assignedTo() > 0) {
-            notificationDAO.notifyUser(ticket.assignedTo(),
-                    "Ticket closure denied: " + ticket.title(),
-                    "STATUS_CHANGED", id);
+        if (after.assignedTo() > 0) {
+            notificationDAO.notifyUser(after.assignedTo(),
+                    "Ticket closure denied: " + after.title(), "STATUS_CHANGED", id);
         }
-
-        var employee = employeeDAO.getEmployeeById(ticket.reportedBy());
-        var user = userDAO.getUserById(ticket.reportedBy());
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String assignedTo = ticket.assignedTo() > 0
-                ? userDAO.getUserById(ticket.assignedTo()).fullName()
-                : "Unassigned";
-        String ticketNo = ticket.ticketNo();
-
-        String reporteremail = employee != null ? employee.email() : (user != null ? user.email() : null);
-        String assigneeEmail = ticket.assignedTo() > 0 ? userDAO.getUserById(ticket.assignedTo()).email() : null;
-        emailService.sendTicketStatusEmail(reporteremail, assigneeEmail, ticketNo, ticket.title(), reporterName, assignedTo, ticket.description(), ticket.status(), ticket.resolution());
+        emailService.sendTicketMail(mailFor(Kind.DENIED, after).note(reason));
         return ResponseEntity.ok("Closure denied, ticket reopened");
     }
 
-    @GetMapping("/pending-closure/reporter/{employeeId}")
-    public ResponseEntity<?> getPendingClosure(@PathVariable int employeeId) {
-        return ResponseEntity.ok(
-                ticketDAO.getTicketsPendingClosure(employeeId));
-    }
-
-    @PutMapping("/{id}/assign")
-    public ResponseEntity<?> assignticket(
-            @PathVariable int id,
-            @RequestParam int userId) {
-        int rows = ticketDAO.assignTicket(id, userId);
-        if (rows == 0) return ResponseEntity.notFound().build();
-
-        Ticket ticket = ticketDAO.getTicketById(id);
-        if (ticket != null) {
-            notificationDAO.notifyUser(userId,
-                    "Ticket assigned to you: " + ticket.title(),
-                    "TICKET_ASSIGNED", id);
-        }
-        if (ticket != null && "Open".equals(ticket.status())) {
-            ticketDAO.updateTicketStatus(id, "In Progress", "",
-                    com.vaultdesk.server.security.AuthContext.currentSubjectId());
-        }
-
-        Ticket all = ticketDAO.getTicketById(id);
-
-        String ticketNo = all.ticketNo();
-        var employee = employeeDAO.getEmployeeById(ticket.reportedBy());
-        var user = userDAO.getUserById(ticket.reportedBy());
-        String assignedTo = userDAO.getUserById(ticket.assignedTo()).fullName();
-
-        String reporterName = employee != null
-                ? employee.name()
-                : user != null
-                ? user.fullName()
-                : "Unknown";
-        String reporterEmail = employee != null ? employee.email() : (user != null ? user.email() : null);
-        String assigneeEmail = ticket.assignedTo() > 0 ? userDAO.getUserById(ticket.assignedTo()).email() : null;
-
-        emailService.sendTicketAssignedEmail(reporterEmail, assigneeEmail, ticketNo, ticket.title(), ticket.description(), reporterName, assignedTo, all.status());
-        return ResponseEntity.ok("Ticket assigned");
-    }
-
-    @GetMapping("/asset/{assetId}")
-    public ResponseEntity<?> getByAsset(
-            @PathVariable int assetId) {
-        return ResponseEntity.ok(
-                ticketDAO.getTicketsByAsset(assetId));
-    }
-
+    // ── Comments (unchanged — comment mail arrives in step 10) ────
     @PostMapping("/{id}/comments")
     public ResponseEntity<?> addComment(
             @PathVariable int id,
@@ -348,8 +314,7 @@ public class TicketController {
         int addedBy = body.get("addedBy") != null
                 ? Integer.parseInt(body.get("addedBy")) : 0;
         if (comment == null || comment.trim().isEmpty())
-            return ResponseEntity.badRequest()
-                    .body("Comment required");
+            return ResponseEntity.badRequest().body("Comment required");
 
         ticketDAO.saveComment(id, comment, addedBy);
 
@@ -360,14 +325,12 @@ public class TicketController {
                         "New comment on ticket: " + ticket.title(),
                         "COMMENT_ADDED", id);
             }
-            if (ticket.reportedBy() > 0
-                    && addedBy != ticket.reportedBy()) {
+            if (ticket.reportedBy() > 0 && addedBy != ticket.reportedBy()) {
                 notificationDAO.notifyEmployee(ticket.reportedBy(),
                         "New comment on your ticket: " + ticket.title(),
                         "COMMENT_ADDED", id);
             }
         }
-
         return ResponseEntity.status(201).body("Comment added");
     }
 }

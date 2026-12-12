@@ -89,24 +89,75 @@ public class TicketDAO {
         return tickets;
     }
 
-    public void saveTicket(String title, String description, String category,
-                           String priority, int reportedBy,
-                           String department, int assetId) {
-        String sql = "SELECT MAX(id) FROM tickets";
-        Integer maxSeries = jdbc.queryForObject(sql, Integer.class);
+    public record ReporterContact(String name, String email) {}
+
+    /** Old signature kept: reporter is an employee. */
+    public String saveTicket(String title, String description, String category,
+                             String priority, int reportedBy,
+                             String department, int assetId) {
+        return saveTicket(title, description, category, priority, reportedBy,
+                department, assetId, "EMPLOYEE");
+    }
+
+    /** reportedByType: "EMPLOYEE" (web portal) or "USER" (staff creating from the admin app). Returns the ticket number. */
+    public String saveTicket(String title, String description, String category,
+                             String priority, int reportedBy,
+                             String department, int assetId, String reportedByType) {
+        Integer maxSeries = jdbc.queryForObject("SELECT MAX(id) FROM tickets", Integer.class);
         int count = (maxSeries != null) ? maxSeries : 0;
         series.set(count + 1);
         String ticketNo = "SCL-" + Year.now().getValue() + "-" + series.getAndIncrement();
 
         jdbc.update(
                 "INSERT INTO tickets (ticket_no, title, description, category, priority, " +
-                        "status, reported_by, asset_id, department, created_at) " +
-                        "VALUES (?, ?, ?, ?, ?, 'Open', ?, ?, ?, " + IST_NOW + ")",
-                ticketNo, title, description, category, priority, reportedBy, assetId, department);
+                        "status, reported_by, reported_by_type, asset_id, department, created_at) " +
+                        "VALUES (?, ?, ?, ?, ?, 'Open', ?, ?, ?, ?, " + IST_NOW + ")",
+                ticketNo, title, description, category, priority,
+                reportedBy, reportedByType, assetId, department);
 
-        Integer newId = jdbc.queryForObject("SELECT MAX(id) FROM tickets", Integer.class);
+        Integer newId = jdbc.queryForObject(
+                "SELECT id FROM tickets WHERE ticket_no = ?", Integer.class, ticketNo);
         if (newId != null) {
             logStatusChange(newId, null, "Open", reportedBy, null);
+        }
+        return ticketNo;
+    }
+
+    public Ticket getTicketByNo(String ticketNo) {
+        try {
+            return mapRowToTicket(jdbc.queryForMap("SELECT * FROM tickets WHERE ticket_no = ?", ticketNo));
+        } catch (EmptyResultDataAccessException e) {
+            return null;
+        }
+    }
+
+    /** Reporter's name + email, read from the right table (employees or users) for THIS ticket. */
+    public ReporterContact getReporterContact(int ticketId) {
+        try {
+            Map<String, Object> r = jdbc.queryForMap(
+                    "SELECT t.reported_by_type AS rtype, e.name AS ename, e.email AS eemail, " +
+                            "u.full_name AS uname, u.email AS uemail " +
+                            "FROM tickets t " +
+                            "LEFT JOIN employees e ON e.id = t.reported_by " +
+                            "LEFT JOIN users u ON u.id = t.reported_by " +
+                            "WHERE t.id = ?", ticketId);
+            boolean isUser = "USER".equals(r.get("rtype"));
+            String name  = (String) (isUser ? r.get("uname")  : r.get("ename"));
+            String email = (String) (isUser ? r.get("uemail") : r.get("eemail"));
+            return new ReporterContact(name != null ? name : "Unknown", email);
+        } catch (EmptyResultDataAccessException e) {
+            return new ReporterContact("Unknown", null);
+        }
+    }
+
+    /** "EMPLOYEE" or "USER" — who raised this ticket. */
+    public String getReporterType(int ticketId) {
+        try {
+            String t = jdbc.queryForObject(
+                    "SELECT reported_by_type FROM tickets WHERE id = ?", String.class, ticketId);
+            return "USER".equals(t) ? "USER" : "EMPLOYEE";
+        } catch (Exception e) {
+            return "EMPLOYEE";
         }
     }
 

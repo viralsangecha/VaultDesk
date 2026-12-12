@@ -386,6 +386,9 @@ public class DatabaseInitializer implements CommandLineRunner {
         """);
         addColumnIfMissing("tickets","closure_denial_reason","TEXT");
         addColumnIfMissing("tickets","closure_requested_at","TEXT");
+        addColumnIfMissing("tickets","reported_by_type","TEXT DEFAULT 'EMPLOYEE'");
+        addColumnIfMissing("tickets","closure_reminder_sent","INTEGER DEFAULT 0");
+        addColumnIfMissing("tickets","sla_alert_sent","INTEGER DEFAULT 0");
                 System.out.println("✔ tickets table ready.");
 
         // ─────────────────────────────────────────────
@@ -558,6 +561,37 @@ public class DatabaseInitializer implements CommandLineRunner {
         """);
         jdbc.execute("INSERT OR IGNORE INTO notification_groups (name) SELECT DISTINCT type FROM email_recipients WHERE type IS NOT NULL AND type != ''");
         System.out.println("✔ notification_groups table ready.");
+        // ─────────────────────────────────────────────
+        // MAIL SYSTEM v2 — per-user event preferences
+        // scope ALL      = every ticket
+        // scope ASSIGNED = only tickets assigned to that user
+        // ─────────────────────────────────────────────
+        jdbc.execute("INSERT OR IGNORE INTO notification_rules " +
+                "(event_key, enabled, notify_reporter, notify_types) " +
+                "VALUES ('TICKET_CLOSED', 1, 1, '')");
+
+        jdbc.execute("INSERT OR IGNORE INTO notification_rules " +
+                "(event_key, enabled, notify_reporter, notify_types) VALUES " +
+                "('TICKET_COMMENT', 0, 1, ''), " +      // comment mail is OFF until an admin switches it on
+                "('TICKET_REMINDER', 1, 1, ''), " +
+                "('TICKET_SLA_BREACH', 1, 0, ''), " +
+                "('DAILY_SUMMARY', 1, 0, '')");
+
+        jdbc.execute("""
+            CREATE TABLE IF NOT EXISTS user_mail_prefs (
+                user_id   INTEGER NOT NULL,
+                event_key TEXT    NOT NULL,
+                scope     TEXT    NOT NULL DEFAULT 'ALL'
+                          CHECK (scope IN ('ALL','ASSIGNED')),
+                PRIMARY KEY (user_id, event_key),
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """);
+        jdbc.execute("CREATE TABLE IF NOT EXISTS schema_flags (flag TEXT PRIMARY KEY)");
+        System.out.println("✔ user_mail_prefs table ready.");
+        migrateMailPrefsV1();
+        migrateMailPrefsV2();
+
         // ── USER PERMISSIONS ──────────────────────────────────
         jdbc.execute("""
     CREATE TABLE IF NOT EXISTS user_permissions (
@@ -624,6 +658,76 @@ public class DatabaseInitializer implements CommandLineRunner {
         System.out.println("✔ Default admin user ready.");
 
         System.out.println("=== All 15 tables ready. VaultDesk database initialized. ===");
+    }
+    /** Runs once. Converts the old manual recipient list + engineer rule into per-user prefs. */
+    private void migrateMailPrefsV1() {
+        Integer done = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM schema_flags WHERE flag = 'mail_prefs_v1'", Integer.class);
+        if (done != null && done > 0) return;
+
+        int migrated = 0;
+
+        // 1. Old manual recipients whose email matches a real user -> watcher (ALL tickets)
+        List<Map<String, Object>> recips = jdbc.queryForList(
+                "SELECT email, subscribed_events FROM email_recipients WHERE active = 1");
+        for (Map<String, Object> r : recips) {
+            String email = r.get("email") == null ? "" : ((String) r.get("email")).trim().toLowerCase();
+            String subs  = r.get("subscribed_events") == null ? "" : (String) r.get("subscribed_events");
+            if (email.isEmpty()) continue;
+
+            List<Map<String, Object>> match = jdbc.queryForList(
+                    "SELECT id FROM users WHERE active = 1 AND LOWER(TRIM(email)) = ?", email);
+            if (match.isEmpty()) {
+                System.out.println("⚠ Mail migration: '" + email
+                        + "' is not a user email — NOT migrated. Add/fix that user's email, then set Mail Events.");
+                continue;
+            }
+            int userId = ((Number) match.get(0).get("id")).intValue();
+            for (String ev : subs.split(",")) {
+                ev = ev.trim();
+                if (ev.isEmpty()) continue;
+                migrated += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, ?, 'ALL')", userId, ev);
+                if (ev.equals("TICKET_STATUS_CHANGED")) { // old status mail also covered closing
+                    migrated += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, 'TICKET_CLOSED', 'ALL')", userId);
+                }
+            }
+        }
+
+        // 2. Engineers -> only their own assigned tickets (matches old "notify assignee" behaviour)
+        List<Map<String, Object>> engineers = jdbc.queryForList(
+                "SELECT id FROM users WHERE active = 1 AND UPPER(role) = 'ENGINEER'");
+        for (Map<String, Object> e : engineers) {
+            int userId = ((Number) e.get("id")).intValue();
+            for (String ev : new String[]{"TICKET_ASSIGNED", "TICKET_STATUS_CHANGED", "TICKET_CLOSED"}) {
+                migrated += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, ?, 'ASSIGNED')", userId, ev);
+            }
+        }
+
+        jdbc.update("INSERT OR IGNORE INTO schema_flags (flag) VALUES ('mail_prefs_v1')");
+        System.out.println("✔ Mail prefs migration v1 done (" + migrated + " rows).");
+    }
+
+    /** Runs once: default choices for the new events + silence SLA alerts for tickets that are already open. */
+    private void migrateMailPrefsV2() {
+        Integer done = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM schema_flags WHERE flag = 'mail_prefs_v2'", Integer.class);
+        if (done != null && done > 0) return;
+
+        int added = 0;
+        for (Map<String, Object> u : jdbc.queryForList("SELECT id, role FROM users WHERE active = 1")) {
+            int userId = ((Number) u.get("id")).intValue();
+            String role = u.get("role") == null ? "" : ((String) u.get("role")).toUpperCase();
+            if (role.equals("ADMIN")) {
+                added += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, 'TICKET_SLA_BREACH', 'ALL')", userId);
+                added += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, 'DAILY_SUMMARY', 'ALL')", userId);
+            } else if (role.equals("ENGINEER")) {
+                added += jdbc.update("INSERT OR IGNORE INTO user_mail_prefs (user_id, event_key, scope) VALUES (?, 'TICKET_SLA_BREACH', 'ASSIGNED')", userId);
+            }
+        }
+        // tickets already open today never trigger an SLA alert, only future breaches do
+        jdbc.update("UPDATE tickets SET sla_alert_sent = 1 WHERE status IN ('Open','In Progress')");
+        jdbc.update("INSERT OR IGNORE INTO schema_flags (flag) VALUES ('mail_prefs_v2')");
+        System.out.println("✔ Mail prefs migration v2 done (" + added + " rows).");
     }
     private List<String> getDefaultPermissions(String role) {
         List<String> perms = new java.util.ArrayList<>();

@@ -5,7 +5,6 @@ import com.vaultdesk.server.security.AuthContext;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -28,8 +27,7 @@ public class NotificationRuleController {
         if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can change notification rules.");
         boolean enabled = Boolean.TRUE.equals(body.get("enabled"));
         boolean notifyReporter = Boolean.TRUE.equals(body.get("notifyReporter"));
-        boolean notifyAssignee = Boolean.TRUE.equals(body.get("notifyAssignee"));
-        ruleDAO.updateRule(eventKey, enabled, notifyReporter, notifyAssignee);
+        ruleDAO.updateRule(eventKey, enabled, notifyReporter);
         return ResponseEntity.ok("Updated");
     }
 

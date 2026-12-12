@@ -1,11 +1,15 @@
 package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.UserDAO;
+import com.vaultdesk.server.dao.UserMailPrefsDAO;
 import com.vaultdesk.server.model.User;
+import com.vaultdesk.server.service.NotificationRouter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -13,9 +17,11 @@ import java.util.Map;
 public class UserController {
 
     private final UserDAO userDAO;
+    private final UserMailPrefsDAO prefsDAO;
 
-    public UserController(UserDAO userDAO) {
+    public UserController(UserDAO userDAO, UserMailPrefsDAO prefsDAO) {
         this.userDAO = userDAO;
+        this.prefsDAO = prefsDAO;
     }
 
     @GetMapping
@@ -43,6 +49,7 @@ public class UserController {
 
         String hash = sha256(password);
         userDAO.saveUser(username, hash, fullName, role, deptId,email);
+        applyDefaultMailPrefs(username, role, email);
         return ResponseEntity.status(201).body("User created");
     }
 
@@ -94,6 +101,32 @@ public class UserController {
         int rows = userDAO.reactivateUser(id);
         if (rows == 0) return ResponseEntity.notFound().build();
         return ResponseEntity.ok("User reactivated");
+    }
+
+    /** New staff users get sensible mail events by role. No valid email = no events. HODs get none. */
+    private void applyDefaultMailPrefs(String username, String role, String email) {
+        try {
+            if (!NotificationRouter.isValid(email)) return;
+            User created = userDAO.getUserByUsername(username);
+            if (created == null) return;
+
+            Map<String, String> p = new LinkedHashMap<>();
+            if ("ADMIN".equalsIgnoreCase(role)) {
+                for (String e : List.of("TICKET_CREATED", "TICKET_ASSIGNED", "TICKET_STATUS_CHANGED",
+                        "TICKET_CLOSED", "TICKET_SLA_BREACH", "DAILY_SUMMARY",
+                        "PASSWORD_RESET_REQUESTED", "PASSWORD_RESET_COMPLETED")) {
+                    p.put(e, "ALL");
+                }
+            } else if ("ENGINEER".equalsIgnoreCase(role)) {
+                for (String e : List.of("TICKET_ASSIGNED", "TICKET_STATUS_CHANGED",
+                        "TICKET_CLOSED", "TICKET_SLA_BREACH")) {
+                    p.put(e, "ASSIGNED");
+                }
+            }
+            if (!p.isEmpty()) prefsDAO.setPrefs(created.id(), p);
+        } catch (Exception e) {
+            System.out.println("Default mail events skipped for " + username + ": " + e.getMessage());
+        }
     }
 
     private String sha256(String input) {
