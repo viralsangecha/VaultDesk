@@ -1,12 +1,14 @@
 package com.vaultdesk.server.controller;
 
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.io.File;
-import java.nio.file.*;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -14,30 +16,39 @@ import java.time.format.DateTimeFormatter;
 @RequestMapping("/api/backup")
 public class BackupController {
 
+    private final JdbcTemplate jdbc;
+
+    public BackupController(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
     @GetMapping("/download")
-    public ResponseEntity<Resource> downloadBackup() {
+    public ResponseEntity<StreamingResponseBody> downloadBackup() {
+        File db = new File("vaultdesk.db");
+        if (!db.exists()) return ResponseEntity.notFound().build();
         try {
-            File db = new File("vaultdesk.db");
-            if (!db.exists())
-                return ResponseEntity.notFound().build();
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+            String name = "vaultdesk_backup_" + timestamp + ".db";
+            File tmp = new File(System.getProperty("java.io.tmpdir"), name);
+            if (tmp.exists()) tmp.delete();
 
-            // ── Create timestamped copy ───────────────────
-            String timestamp = LocalDateTime.now().format(
-                    DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-            File backup = new File(
-                    "vaultdesk_backup_" + timestamp + ".db");
-            Files.copy(db.toPath(), backup.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING);
+            // consistent snapshot even while the server is writing
+            jdbc.execute("VACUUM INTO '" + tmp.getAbsolutePath().replace("'", "''") + "'");
 
-            Resource resource = new FileSystemResource(backup);
+            StreamingResponseBody body = out -> {
+                try (InputStream in = Files.newInputStream(tmp.toPath())) {
+                    in.transferTo(out);
+                } finally {
+                    tmp.delete();
+                }
+            };
             return ResponseEntity.ok()
-                    .header("Content-Disposition",
-                            "attachment; filename="
-                                    + backup.getName())
-                    .header("Content-Type",
-                            "application/octet-stream")
-                    .body(resource);
+                    .header("Content-Disposition", "attachment; filename=" + name)
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .contentLength(tmp.length())
+                    .body(body);
         } catch (Exception e) {
+            System.out.println("Backup failed: " + e.getMessage());
             return ResponseEntity.internalServerError().build();
         }
     }
@@ -45,22 +56,17 @@ public class BackupController {
     @GetMapping("/info")
     public ResponseEntity<?> getBackupInfo() {
         File db = new File("vaultdesk.db");
-        if (!db.exists())
-            return ResponseEntity.notFound().build();
+        if (!db.exists()) return ResponseEntity.notFound().build();
 
         long sizeKb = db.length() / 1024;
         String lastModified = LocalDateTime
-                .ofInstant(
-                        java.time.Instant.ofEpochMilli(
-                                db.lastModified()),
-                        java.time.ZoneId.systemDefault())
-                .format(DateTimeFormatter
-                        .ofPattern("yyyy-MM-dd HH:mm:ss"));
+                .ofInstant(java.time.Instant.ofEpochMilli(db.lastModified()), java.time.ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
 
         return ResponseEntity.ok(java.util.Map.of(
-                "sizeKb",       sizeKb,
+                "sizeKb", sizeKb,
                 "lastModified", lastModified,
-                "filename",     db.getName()
+                "filename", db.getName()
         ));
     }
 }

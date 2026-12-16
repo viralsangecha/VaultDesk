@@ -210,7 +210,8 @@ public class TicketDAO {
     public List<Ticket> getTicketsPendingClosure(int employeeId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT * FROM tickets WHERE status = 'Resolved' " +
-                        "AND reported_by = ? ORDER BY closure_requested_at ASC",
+                        "AND reported_by = ? AND COALESCE(reported_by_type,'EMPLOYEE') = 'EMPLOYEE' " +
+                        "ORDER BY closure_requested_at ASC",
                 employeeId);
         List<Ticket> tickets = new ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -243,9 +244,12 @@ public class TicketDAO {
 
     public List<TicketComment> getComments(int ticketId) {
         List<Map<String,Object>> rows = jdbc.queryForList(
-                "SELECT tc.*, u.full_name as added_by_name " +
+                "SELECT tc.*, COALESCE(tc.added_by_type,'USER') AS by_type, " +
+                        "CASE WHEN COALESCE(tc.added_by_type,'USER') = 'EMPLOYEE' " +
+                        "     THEN e.name ELSE u.full_name END AS added_by_name " +
                         "FROM ticket_comments tc " +
-                        "LEFT JOIN users u ON tc.added_by = u.id " +
+                        "LEFT JOIN users u ON COALESCE(tc.added_by_type,'USER') != 'EMPLOYEE' AND tc.added_by = u.id " +
+                        "LEFT JOIN employees e ON tc.added_by_type = 'EMPLOYEE' AND tc.added_by = e.id " +
                         "WHERE tc.ticket_id = ? " +
                         "ORDER BY tc.added_at ASC", ticketId);
         List<TicketComment> comments = new ArrayList<>();
@@ -257,22 +261,29 @@ public class TicketDAO {
                     row.get("added_by") != null
                             ? ((Number) row.get("added_by")).intValue() : 0,
                     (String) row.get("added_by_name"),
-                    (String) row.get("added_at")
+                    (String) row.get("added_at"),
+                    (String) row.get("by_type")
             ));
         }
         return comments;
     }
 
+    /** Old signature kept so existing callers compile: author is a staff user. */
     public void saveComment(int ticketId, String comment, int addedBy) {
+        saveComment(ticketId, comment, addedBy, "USER");
+    }
+
+    public void saveComment(int ticketId, String comment, int addedBy, String addedByType) {
         jdbc.update(
-                "INSERT INTO ticket_comments (ticket_id, comment, added_by, added_at) " +
-                        "VALUES (?, ?, ?, " + IST_NOW + ")",
-                ticketId, comment, addedBy);
+                "INSERT INTO ticket_comments (ticket_id, comment, added_by, added_by_type, added_at) " +
+                        "VALUES (?, ?, ?, ?, " + IST_NOW + ")",
+                ticketId, comment, addedBy, "EMPLOYEE".equals(addedByType) ? "EMPLOYEE" : "USER");
     }
 
     public List<Ticket> getTicketsByReporter(int employeeId) {
         List<Map<String,Object>> rows = jdbc.queryForList(
                 "SELECT * FROM tickets WHERE reported_by = ? " +
+                        "AND COALESCE(reported_by_type,'EMPLOYEE') = 'EMPLOYEE' " +
                         "ORDER BY created_at DESC", employeeId);
         List<Ticket> tickets = new ArrayList<>();
         for (Map<String,Object> row : rows) {

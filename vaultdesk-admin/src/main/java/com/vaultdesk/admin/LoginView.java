@@ -157,6 +157,8 @@ public class LoginView {
                         dashEx.printStackTrace();
                         statusLabel.setText("Dashboard load failed: " + dashEx.getMessage());
                     }
+                } else if (response.statusCode() == 429) {
+                    statusLabel.setText("Too many failed attempts. Please wait a few minutes and try again.");
                 } else {
                     statusLabel.setText("Invalid username or password.");
                 }

@@ -101,6 +101,13 @@ public class NotificationDAO {
         return count != null ? count : 0;
     }
 
+    // ── Mark one read, only if it belongs to this employee ─
+    public int markReadForEmployee(int id, int employeeId) {
+        return jdbc.update(
+                "UPDATE notifications SET is_read = 1 WHERE id = ? AND employee_id = ?",
+                id, employeeId);
+    }
+
     // ── Mark single notification as read ──────────────────
     public void markRead(int id) {
         jdbc.update("UPDATE notifications SET is_read = 1 WHERE id = ?", id);

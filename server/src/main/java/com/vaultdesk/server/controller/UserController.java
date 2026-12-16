@@ -3,6 +3,8 @@ package com.vaultdesk.server.controller;
 import com.vaultdesk.server.dao.UserDAO;
 import com.vaultdesk.server.dao.UserMailPrefsDAO;
 import com.vaultdesk.server.model.User;
+import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.security.TokenStore;
 import com.vaultdesk.server.service.NotificationRouter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -18,10 +20,12 @@ public class UserController {
 
     private final UserDAO userDAO;
     private final UserMailPrefsDAO prefsDAO;
+    private final TokenStore tokenStore;
 
-    public UserController(UserDAO userDAO, UserMailPrefsDAO prefsDAO) {
+    public UserController(UserDAO userDAO, UserMailPrefsDAO prefsDAO, TokenStore tokenStore) {
         this.userDAO = userDAO;
         this.prefsDAO = prefsDAO;
+        this.tokenStore = tokenStore;
     }
 
     @GetMapping
@@ -56,36 +60,42 @@ public class UserController {
     @PutMapping("/{id}")
     public ResponseEntity<?> updateUser(@PathVariable int id, @RequestBody Map<String, String> body) {
         String fullName = body.get("fullName");
-        String username =body.get("username");
+        String username = body.get("username");
         String email    = body.get("email");
         String role     = body.get("role");
         int deptId      = Integer.parseInt(body.get("deptId"));
 
-        int rows = userDAO.updateUser(id, fullName,username, email, role, deptId);
+        User before = userDAO.getUserById(id);
+        int rows = userDAO.updateUser(id, fullName, username, email, role, deptId);
+        if (rows == 0) return ResponseEntity.notFound().build();
 
-        if (rows == 0) {
-            return ResponseEntity.notFound().build();
+        if (before != null && before.role() != null && !before.role().equals(role)) {
+            tokenStore.invalidateSubject(id, "ADMIN");
         }
-
         return ResponseEntity.ok("User updated");
     }
 
     @PutMapping("/{id}/password")
     public ResponseEntity<?> changePassword(@PathVariable int id,
-                                            @RequestBody Map<String, String> body) {
+                                            @RequestBody Map<String, String> body,
+                                            @RequestHeader(value = "Authorization", required = false) String auth) {
+        var info = AuthContext.get();
+        if (info == null || "EMPLOYEE".equals(info.subjectType()) || info.subjectId() != id)
+            return ResponseEntity.status(403).body("You can only change your own password.");
+
         String currentPassword = body.get("currentPassword");
         String newPassword     = body.get("newPassword");
-
         if (currentPassword == null || newPassword == null)
             return ResponseEntity.badRequest().body("Missing fields");
+        if (newPassword.length() < 6)
+            return ResponseEntity.badRequest().body("Password must be at least 6 characters.");
 
-        String currentHash = sha256(currentPassword);
-        String newHash     = sha256(newPassword);
-
-        boolean changed = userDAO.changePassword(id, currentHash, newHash);
+        boolean changed = userDAO.changePassword(id, sha256(currentPassword), sha256(newPassword));
         if (!changed)
             return ResponseEntity.status(401).body("Current password is incorrect");
 
+        String keep = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : null;
+        tokenStore.invalidateSubjectExcept(id, "ADMIN", keep);
         return ResponseEntity.ok("Password changed");
     }
 
@@ -93,6 +103,7 @@ public class UserController {
     public ResponseEntity<?> deactivateUser(@PathVariable int id) {
         int rows = userDAO.deactivateUser(id);
         if (rows == 0) return ResponseEntity.notFound().build();
+        tokenStore.invalidateSubject(id, "ADMIN");
         return ResponseEntity.ok("User deactivated");
     }
 

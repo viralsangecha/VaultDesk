@@ -2,6 +2,7 @@ package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.EmployeeDAO;
 import com.vaultdesk.server.model.Employee;
+import com.vaultdesk.server.security.TokenStore;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -9,13 +10,16 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/employees")
 public class EmployeeController {
+
     private final EmployeeDAO employeeDAO;
     private final JdbcTemplate jdbc;
+    private final TokenStore tokenStore;
 
     public EmployeeController(EmployeeDAO employeeDAO,
-                              JdbcTemplate jdbc) {
+                              JdbcTemplate jdbc, TokenStore tokenStore) {
         this.employeeDAO = employeeDAO;
         this.jdbc        = jdbc;
+        this.tokenStore  = tokenStore;
     }
 
     @GetMapping
@@ -51,6 +55,7 @@ public class EmployeeController {
     public ResponseEntity<?> deleteempbyid(@PathVariable int id) {
         int rows = employeeDAO.deactivateEmployee(id);
         if (rows == 0) return ResponseEntity.notFound().build();
+        tokenStore.invalidateSubject(id, "EMPLOYEE");
         logActivity(0, "DELETE", "employees", id,
                 "Employee deactivated #" + id);
         return ResponseEntity.ok("Employee deactivated");

@@ -6,5 +6,6 @@ public record TicketComment(
         String comment,
         int addedBy,
         String addedByName,
-        String addedAt
+        String addedAt,
+        String addedByType
 ) {}

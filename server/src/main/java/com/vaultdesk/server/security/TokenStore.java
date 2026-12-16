@@ -1,5 +1,6 @@
 package com.vaultdesk.server.security;
 
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.security.SecureRandom;
@@ -36,5 +37,26 @@ public class TokenStore {
 
     public void invalidate(String token) {
         if (token != null) tokens.remove(token);
+    }
+
+    /** Logs a person out everywhere (deactivation, password reset). subjectType is "ADMIN" for staff, "EMPLOYEE" for employees. */
+    public void invalidateSubject(int subjectId, String subjectType) {
+        tokens.entrySet().removeIf(e ->
+                e.getValue().subjectId() == subjectId && e.getValue().subjectType().equals(subjectType));
+    }
+
+    /** Logs a person out everywhere except the session they are using right now (password change). */
+    public void invalidateSubjectExcept(int subjectId, String subjectType, String keepToken) {
+        tokens.entrySet().removeIf(e ->
+                !e.getKey().equals(keepToken)
+                        && e.getValue().subjectId() == subjectId
+                        && e.getValue().subjectType().equals(subjectType));
+    }
+
+    /** Expired tokens are otherwise only removed when someone presents them. */
+    @Scheduled(fixedDelay = 30 * 60 * 1000)
+    public void purgeExpired() {
+        long now = System.currentTimeMillis();
+        tokens.values().removeIf(t -> now > t.expiresAtMillis());
     }
 }

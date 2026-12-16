@@ -96,6 +96,7 @@ public class DatabaseInitializer implements CommandLineRunner {
         } catch (Exception e) {
             // already exists
         }
+        addColumnIfMissing("employees", "must_change_password", "INTEGER DEFAULT 0");
 
         // ─────────────────────────────────────────────
         // 4. VENDOR CONTACTS
@@ -423,6 +424,7 @@ public class DatabaseInitializer implements CommandLineRunner {
             )
         """);
         System.out.println("✔ ticket_comments table ready.");
+        addColumnIfMissing("ticket_comments", "added_by_type", "TEXT DEFAULT 'USER'");
 
         // ─────────────────────────────────────────────
         // 14. LICENSES  (software license tracking)
@@ -591,6 +593,7 @@ public class DatabaseInitializer implements CommandLineRunner {
         System.out.println("✔ user_mail_prefs table ready.");
         migrateMailPrefsV1();
         migrateMailPrefsV2();
+        migrateMustChangePasswordV1();
 
         // ── USER PERMISSIONS ──────────────────────────────────
         jdbc.execute("""
@@ -729,6 +732,29 @@ public class DatabaseInitializer implements CommandLineRunner {
         jdbc.update("INSERT OR IGNORE INTO schema_flags (flag) VALUES ('mail_prefs_v2')");
         System.out.println("✔ Mail prefs migration v2 done (" + added + " rows).");
     }
+
+    /** Runs once: every employee still on the default password must change it at next login. */
+    private void migrateMustChangePasswordV1() {
+        Integer done = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM schema_flags WHERE flag = 'must_change_pwd_v1'", Integer.class);
+        if (done != null && done > 0) return;
+        int n = jdbc.update(
+                "UPDATE employees SET must_change_password = 1 WHERE password_hash = ?",
+                sha256("Welcome@123"));
+        jdbc.update("INSERT OR IGNORE INTO schema_flags (flag) VALUES ('must_change_pwd_v1')");
+        System.out.println("✔ must_change_password migration done (" + n + " employees flagged).");
+    }
+
+    private static String sha256(String input) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(input.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hash) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
     private List<String> getDefaultPermissions(String role) {
         List<String> perms = new java.util.ArrayList<>();
         switch (role) {

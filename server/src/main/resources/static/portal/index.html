@@ -2,16 +2,14 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
     <title>VaultDesk Employee</title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div id="interactive-bg">
-    <div class="shape shape-1"></div>
-    <div class="shape shape-2"></div>
-</div>
 <div class="app-shell">
-    <div class="sidebar glass-panel">
+    <nav class="sidebar" aria-label="Main">
         <div class="sidebar-header">
             <div class="sidebar-title">VaultDesk</div>
             <div class="sidebar-sub">Employee Portal</div>
@@ -23,20 +21,22 @@
         <button class="nav-btn active" data-view="home">⊞ Dashboard</button>
         <button class="nav-btn" data-view="tickets">✉ My Tickets</button>
         <button class="nav-btn" data-view="raise">＋ Raise Ticket</button>
-        <button class="nav-btn" data-view="pending">✔ Pending Approval</button>
+        <button class="nav-btn" data-view="pending" id="navPending">✔ Pending Approval <span class="nav-badge hidden" id="pendingBadge">0</span></button>
         <button class="nav-btn" data-view="assets">▣ My Assets</button>
         <div class="nav-spacer"></div>
         <button class="nav-btn" data-view="settings">⚙ Settings</button>
-        <button class="nav-btn" id="logoutBtn">→ Logout</button>
-    </div>
-    <div class="main">
-        <div class="topbar glass-panel" style="padding: 10px 20px;">
-            <div class="bell" id="bellIcon">🔔<span class="badge-count hidden" id="bellCount">0</span></div>
+        <button class="nav-btn" id="logoutBtn">→ Sign out</button>
+    </nav>
+
+    <main class="main">
+        <div class="topbar">
+            <div class="bell" id="bellIcon" title="Notifications" role="button" aria-label="Notifications">🔔<span class="badge-count hidden" id="bellCount">0</span></div>
         </div>
         <div id="notifDropdown" class="notif-dropdown glass-panel hidden"></div>
         <div id="content"></div>
-    </div>
+    </main>
 </div>
+<noscript>This portal needs JavaScript. Please enable it and reload.</noscript>
 <script src="js/api.js"></script>
 <script src="js/app.js"></script>
 </body>

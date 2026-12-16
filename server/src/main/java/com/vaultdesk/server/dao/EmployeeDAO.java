@@ -116,15 +116,16 @@ public class EmployeeDAO {
     {
         jdbc.update(
                 "INSERT INTO employees (name, emp_code, department_id, designation, " +
-                        "email, phone, join_date, active, notes,username,password_hash) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?,?,?)",
+                        "email, phone, join_date, active, notes, username, password_hash, must_change_password) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1)",
                 emp.name(), emp.empCode(), emp.departmentId(), emp.designation(),
-                emp.email(), emp.phone(), emp.joinDate(), emp.notes(),emp.email(),sha256("Welcome@123")
+                emp.email(), emp.phone(), emp.joinDate(), emp.notes(), emp.email(), sha256("Welcome@123")
         );
     }
 
     public void forceUpdatePassword(int employeeId, String newHash) {
-        jdbc.update("UPDATE employees SET password_hash = ? WHERE id = ?", newHash, employeeId);
+        jdbc.update("UPDATE employees SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+                newHash, employeeId);
     }
 
     private String sha256(String input) {
@@ -179,7 +180,7 @@ public class EmployeeDAO {
     public int setEmployeeCredentials(int id, String username,
                                       String passwordHash) {
         return jdbc.update(
-                "UPDATE employees SET username = ?, password_hash = ? " +
+                "UPDATE employees SET username = ?, password_hash = ?, must_change_password = 1 " +
                         "WHERE id = ?",
                 username, passwordHash, id);
     }
@@ -195,8 +196,17 @@ public class EmployeeDAO {
             return 0;
         }
         return jdbc.update(
-                "UPDATE employees SET password_hash = ? WHERE id = ?",
+                "UPDATE employees SET password_hash = ?, must_change_password = 0 WHERE id = ?",
                 newHash, id);
+    }
+    public boolean mustChangePassword(int id) {
+        try {
+            Integer v = jdbc.queryForObject(
+                    "SELECT must_change_password FROM employees WHERE id = ?", Integer.class, id);
+            return v != null && v == 1;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public List<Employee> getInactiveEmployees() {

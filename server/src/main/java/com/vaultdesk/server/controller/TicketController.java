@@ -4,6 +4,7 @@ import com.vaultdesk.server.dao.*;
 import com.vaultdesk.server.model.Asset;
 import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.model.TicketRequest;
+import com.vaultdesk.server.security.AuthContext;
 import com.vaultdesk.server.service.EmailService;
 import com.vaultdesk.server.service.TicketMail;
 import com.vaultdesk.server.service.TicketMail.Kind;
@@ -119,31 +120,6 @@ public class TicketController {
         return ResponseEntity.ok(ticket);
     }
 
-    @GetMapping("/api/employees/{id}/ticket-defaults")
-    public ResponseEntity<?> getTicketDefaults(@PathVariable int id) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("department", employeeDAO.getDepartmentNameForEmployee(id));
-
-        List<Asset> assets = assetDAO.getAssetsByEmployee(id);
-        List<Integer> ids = assets.stream().map(Asset::id).toList();
-        List<Map<String, Object>> links = assetLinkDAO.getLinksForAssetIds(ids);
-
-        List<Map<String, Object>> assetList = new ArrayList<>();
-        for (Asset a : assets) {
-            Map<String, Object> m = new HashMap<>();
-            m.put("id", a.id());
-            m.put("assetTag", a.assetTag());
-            m.put("name", a.name());
-            long accCount = links.stream()
-                    .filter(l -> ((Number) l.get("owner_asset_id")).intValue() == a.id())
-                    .count();
-            m.put("accessoryCount", accCount);
-            assetList.add(m);
-        }
-        result.put("assets", assetList);
-        return ResponseEntity.ok(result);
-    }
-
     @GetMapping("/department/{deptId}")
     public ResponseEntity<?> getByDept(@PathVariable int deptId) {
         return ResponseEntity.ok(ticketDAO.getTicketsByDept(deptId));
@@ -190,10 +166,18 @@ public class TicketController {
     // ══════════════════════════════════════════════════════════════
     @PostMapping
     public ResponseEntity<?> savetickets(@RequestBody TicketRequest request) {
-        String department = departmentOfUser(request.reportedBy());
-        String ticketNo = ticketDAO.saveTicket(request.title(), request.description(),
+        var info = AuthContext.get();
+        if (info == null || "EMPLOYEE".equals(info.subjectType())) {
+            return ResponseEntity.status(403).body("Only staff can create tickets here.");
+        }
+        if (request.title() == null || request.title().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("Title is required.");
+        }
+        int reporter = info.subjectId();
+        String department = departmentOfUser(reporter);
+        String ticketNo = ticketDAO.saveTicket(request.title().trim(), request.description(),
                 request.category(), request.priority(),
-                request.reportedBy(), department, request.assetId(), "USER");
+                reporter, department, request.assetId(), "USER");
 
         Ticket created = ticketDAO.getTicketByNo(ticketNo);
         if (created != null) {
@@ -275,6 +259,9 @@ public class TicketController {
     // ══════════════════════════════════════════════════════════════
     @PutMapping("/{id}/approve-closure")
     public ResponseEntity<?> approveClosure(@PathVariable int id) {
+        ResponseEntity<?> denied = checkReporterClosure(id);
+        if (denied != null) return denied;
+
         int rows = ticketDAO.approveClosure(id);
         if (rows == 0) return ResponseEntity.notFound().build();
 
@@ -288,9 +275,16 @@ public class TicketController {
     // ══════════════════════════════════════════════════════════════
     //  EVENT 5 — REPORTER DENIES CLOSURE (ticket goes back to In Progress)
     // ══════════════════════════════════════════════════════════════
+
     @PutMapping("/{id}/deny-closure")
     public ResponseEntity<?> denyClosure(@PathVariable int id, @RequestBody Map<String, String> body) {
-        String reason = body.get("reason");
+        ResponseEntity<?> denied = checkReporterClosure(id);
+        if (denied != null) return denied;
+
+        String reason = body.get("reason") == null ? "" : body.get("reason").trim();
+        if (reason.length() < 5) return ResponseEntity.badRequest().body("Please give a reason (at least 5 characters).");
+        if (reason.length() > 500) return ResponseEntity.badRequest().body("Reason is too long (max 500 characters).");
+
         int rows = ticketDAO.denyClosure(id, reason);
         if (rows == 0) return ResponseEntity.notFound().build();
 
@@ -305,32 +299,67 @@ public class TicketController {
         return ResponseEntity.ok("Closure denied, ticket reopened");
     }
 
+    /** Only the employee who raised the ticket, and only while it is Resolved. Returns null when allowed. */
+    private ResponseEntity<?> checkReporterClosure(int id) {
+        var info = AuthContext.get();
+        if (info == null || !"EMPLOYEE".equals(info.subjectType())) {
+            return ResponseEntity.status(403).body("Only the reporter can do this.");
+        }
+        Ticket t = ticketDAO.getTicketById(id);
+        if (t == null || t.reportedBy() != info.subjectId()
+                || !"EMPLOYEE".equals(ticketDAO.getReporterType(id))) {
+            return ResponseEntity.status(404).body("Ticket not found.");
+        }
+        if (!"Resolved".equals(t.status())) {
+            return ResponseEntity.badRequest().body("This ticket is not waiting for your approval.");
+        }
+        return null;
+    }
+
     // ── Comments (unchanged — comment mail arrives in step 10) ────
     @PostMapping("/{id}/comments")
     public ResponseEntity<?> addComment(
             @PathVariable int id,
             @RequestBody Map<String, String> body) {
-        String comment = body.get("comment");
-        int addedBy = body.get("addedBy") != null
-                ? Integer.parseInt(body.get("addedBy")) : 0;
-        if (comment == null || comment.trim().isEmpty())
-            return ResponseEntity.badRequest().body("Comment required");
+        var info = AuthContext.get();
+        if (info == null) return ResponseEntity.status(401).body("Not authenticated.");
+        boolean byEmployee = "EMPLOYEE".equals(info.subjectType());
+        int authorId = info.subjectId();
 
-        ticketDAO.saveComment(id, comment, addedBy);
+        String comment = body.get("comment") == null ? "" : body.get("comment").trim();
+        if (comment.isEmpty()) return ResponseEntity.badRequest().body("Comment required");
+        if (comment.length() > 1000) return ResponseEntity.badRequest().body("Comment is too long (max 1000 characters).");
 
         Ticket ticket = ticketDAO.getTicketById(id);
-        if (ticket != null) {
-            if (ticket.assignedTo() > 0) {
-                notificationDAO.notifyUser(ticket.assignedTo(),
-                        "New comment on ticket: " + ticket.title(),
-                        "COMMENT_ADDED", id);
+        if (ticket == null) return ResponseEntity.status(404).body("Ticket not found.");
+
+        if (byEmployee) {
+            // an employee may only comment on a ticket they raised, and not once it is closed
+            if (ticket.reportedBy() != authorId || !"EMPLOYEE".equals(ticketDAO.getReporterType(id))) {
+                return ResponseEntity.status(404).body("Ticket not found.");
             }
-            if (ticket.reportedBy() > 0 && addedBy != ticket.reportedBy()) {
-                notificationDAO.notifyEmployee(ticket.reportedBy(),
-                        "New comment on your ticket: " + ticket.title(),
-                        "COMMENT_ADDED", id);
+            if ("Closed".equals(ticket.status())) {
+                return ResponseEntity.badRequest().body("This ticket is closed. Please raise a new ticket.");
             }
         }
+
+        ticketDAO.saveComment(id, comment, authorId, byEmployee ? "EMPLOYEE" : "USER");
+
+        // in-app bells: never notify the person who wrote the comment
+        boolean authorIsAssignee = !byEmployee && ticket.assignedTo() == authorId;
+        if (ticket.assignedTo() > 0 && !authorIsAssignee) {
+            notificationDAO.notifyUser(ticket.assignedTo(),
+                    "New comment on ticket: " + ticket.title(), "COMMENT_ADDED", id);
+        }
+        boolean authorIsReporter = byEmployee
+                || ("USER".equals(ticketDAO.getReporterType(id)) && ticket.reportedBy() == authorId);
+        if (!authorIsReporter) {
+            notifyReporterInApp(ticket, "New comment on your ticket: " + ticket.title(), "COMMENT_ADDED");
+        }
+
+        // mail (rule is OFF by default; the author is excluded automatically)
+        emailService.sendTicketMail(mailFor(Kind.COMMENT, ticket).note(comment));
+
         return ResponseEntity.status(201).body("Comment added");
     }
 }

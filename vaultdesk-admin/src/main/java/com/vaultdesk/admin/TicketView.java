@@ -1451,8 +1451,10 @@ public class TicketView {
                 String comment = extractValue(obj, "comment");
                 String time    = extractValue(obj, "addedAt");
                 int addedBy    = extractInt(obj, "addedBy");
+                String byType  = extractValue(obj, "addedByType");
 
-                boolean isMe = addedBy == SessionManager.get().getUserId();
+                boolean isMe = addedBy == SessionManager.get().getUserId()
+                        && !"EMPLOYEE".equals(byType);
                 feed.getChildren().add(commentBubble(name, comment, time, isMe));
             }
         } catch (Exception ex) {
