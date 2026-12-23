@@ -1,5 +1,6 @@
 package com.vaultdesk.server.controller;
 
+import com.vaultdesk.server.dao.RememberTokenDAO;
 import com.vaultdesk.server.dao.UserDAO;
 import com.vaultdesk.server.dao.UserPermissionDAO;
 import com.vaultdesk.server.model.User;
@@ -23,16 +24,18 @@ public class LoginController {
     private final TokenStore tokenStore;
     private final LoginThrottle throttle;
     private final PasswordService passwords;
+    private final RememberTokenDAO rememberTokens;
 
     public LoginController(UserDAO userDAO, UserPermissionDAO permissionDAO,
                            AuditLog audit, TokenStore tokenStore, LoginThrottle throttle,
-                           PasswordService passwords) {
-        this.userDAO       = userDAO;
-        this.permissionDAO = permissionDAO;
-        this.audit         = audit;
-        this.tokenStore    = tokenStore;
-        this.throttle      = throttle;
-        this.passwords     = passwords;
+                           PasswordService passwords, RememberTokenDAO rememberTokens) {
+        this.userDAO        = userDAO;
+        this.permissionDAO  = permissionDAO;
+        this.audit          = audit;
+        this.tokenStore     = tokenStore;
+        this.throttle       = throttle;
+        this.passwords      = passwords;
+        this.rememberTokens = rememberTokens;
     }
 
     @PostMapping("/login")
@@ -67,9 +70,18 @@ public class LoginController {
         ));
     }
 
-    /** Admin-app auto-login with the stored password hash. Replaced by remember tokens in steps 3e to 3g. */
+    /** Admin-app auto-login. Takes a remember token; the passwordHash path goes away in step 3g. */
     @PostMapping("/validate")
     public ResponseEntity<?> validate(@RequestBody Map<String, String> body) {
+        String rememberToken = body.get("rememberToken");
+        if (rememberToken != null) {
+            int userId = rememberTokens.consume(rememberToken);
+            if (userId == 0) return ResponseEntity.status(401).build();
+            User user = userDAO.getUserById(userId);
+            userDAO.updateLastLogin(userId);
+            return ResponseEntity.ok(session(user));
+        }
+
         String username     = body.get("username");
         String passwordHash = body.get("passwordHash");
         if (username == null || username.isBlank() || passwordHash == null || passwordHash.isEmpty())
@@ -101,14 +113,15 @@ public class LoginController {
         List<String> permissions = permissionDAO.getPermissions(user.id());
         String token = tokenStore.issue(user.id(), "ADMIN", user.role());
         return Map.of(
-                "success",     true,
-                "message",     "Login successful",
-                "role",        user.role(),
-                "fullName",    user.fullName(),
-                "userId",      user.id(),
-                "deptId",      user.deptId(),
-                "permissions", permissions,
-                "token",       token
+                "success",       true,
+                "message",       "Login successful",
+                "role",          user.role(),
+                "fullName",      user.fullName(),
+                "userId",        user.id(),
+                "deptId",        user.deptId(),
+                "permissions",   permissions,
+                "token",         token,
+                "rememberToken", rememberTokens.issue(user.id())
         );
     }
 }
