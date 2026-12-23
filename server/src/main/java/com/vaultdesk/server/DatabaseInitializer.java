@@ -514,6 +514,18 @@ public class DatabaseInitializer implements CommandLineRunner {
         """);
         System.out.println("✔ password_reset_tokens table ready.");
 
+        jdbc.execute("""
+            CREATE TABLE IF NOT EXISTS remember_tokens (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """);
+        System.out.println("✔ remember_tokens table ready.");
+
         // ── NOTIFICATIONS ─────────────────────────────────────
         jdbc.execute("""
     CREATE TABLE IF NOT EXISTS notifications (
