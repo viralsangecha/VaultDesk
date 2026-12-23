@@ -63,6 +63,7 @@ public class RememberTokenDAO {
         jdbc.update("DELETE FROM remember_tokens WHERE user_id = ?", userId);
     }
 
+
     private static String hash(String token) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
