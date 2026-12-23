@@ -2,6 +2,7 @@ package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.EmailSettingsDAO;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.service.AuditLog;
 import com.vaultdesk.server.service.EmailService;
 import com.vaultdesk.server.service.NotificationRouter;
 import org.springframework.http.ResponseEntity;
@@ -15,10 +16,12 @@ public class EmailSettingsController {
 
     private final EmailSettingsDAO settingsDAO;
     private final EmailService emailService;
+    private final AuditLog audit;
 
-    public EmailSettingsController(EmailSettingsDAO settingsDAO, EmailService emailService) {
+    public EmailSettingsController(EmailSettingsDAO settingsDAO, EmailService emailService, AuditLog audit) {
         this.settingsDAO = settingsDAO;
         this.emailService = emailService;
+        this.audit = audit;
     }
 
     private boolean isAdmin() {
@@ -54,6 +57,12 @@ public class EmailSettingsController {
                 (String) body.getOrDefault("fromName", "VaultDesk"),
                 Boolean.TRUE.equals(body.get("enabled")),
                 (String) body.getOrDefault("publicUrl", ""));
+        Object pw = body.get("password");
+        audit.record("EMAIL_SETTINGS", "email_settings", 1,
+                "Email settings saved: host " + body.get("smtpHost") + ", port " + body.get("smtpPort")
+                        + ", sender " + body.get("username") + ", enabled " + body.get("enabled")
+                        + ", public URL " + body.get("publicUrl")
+                        + (pw != null && !String.valueOf(pw).isEmpty() ? ", password changed" : ""));
         return ResponseEntity.ok("Saved");
     }
 

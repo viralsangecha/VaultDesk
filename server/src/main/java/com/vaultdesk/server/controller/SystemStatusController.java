@@ -2,6 +2,7 @@ package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.SystemStatusDAO;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,9 +15,11 @@ import java.util.Map;
 public class SystemStatusController {
 
     private final SystemStatusDAO statusDAO;
+    private final AuditLog audit;
 
-    public SystemStatusController(SystemStatusDAO statusDAO) {
+    public SystemStatusController(SystemStatusDAO statusDAO, AuditLog audit) {
         this.statusDAO = statusDAO;
+        this.audit = audit;
     }
 
     @GetMapping
@@ -41,6 +44,8 @@ public class SystemStatusController {
         if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can schedule maintenance.");
         statusDAO.schedule(body.get("scheduledAt"), body.getOrDefault("message",
                 "VaultDesk will be briefly unavailable for scheduled maintenance."));
+        audit.record("MAINTENANCE_WARNING", "system_status", 1,
+                "Maintenance warning scheduled for " + body.get("scheduledAt"));
         return ResponseEntity.ok("Scheduled");
     }
 
@@ -48,6 +53,7 @@ public class SystemStatusController {
     public ResponseEntity<?> cancel() {
         if (!isAdmin()) return ResponseEntity.status(403).body("Only admins can cancel maintenance.");
         statusDAO.clearSchedule();
+        audit.record("MAINTENANCE_WARNING", "system_status", 1, "Maintenance warning cancelled");
         return ResponseEntity.ok("Cancelled");
     }
 

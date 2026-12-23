@@ -1,5 +1,6 @@
 package com.vaultdesk.server.controller;
 
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,9 +18,11 @@ import java.time.format.DateTimeFormatter;
 public class BackupController {
 
     private final JdbcTemplate jdbc;
+    private final AuditLog audit;
 
-    public BackupController(JdbcTemplate jdbc) {
+    public BackupController(JdbcTemplate jdbc, AuditLog audit) {
         this.jdbc = jdbc;
+        this.audit = audit;
     }
 
     @GetMapping("/download")
@@ -34,6 +37,7 @@ public class BackupController {
 
             // consistent snapshot even while the server is writing
             jdbc.execute("VACUUM INTO '" + tmp.getAbsolutePath().replace("'", "''") + "'");
+            audit.record("BACKUP", "database", 0, "Database backup downloaded");
 
             StreamingResponseBody body = out -> {
                 try (InputStream in = Files.newInputStream(tmp.toPath())) {

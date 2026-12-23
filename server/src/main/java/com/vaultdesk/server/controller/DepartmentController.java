@@ -2,6 +2,7 @@ package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.DepartmentDAO;
 import com.vaultdesk.server.model.Department;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -9,9 +10,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/departments")
 public class DepartmentController {
     private final DepartmentDAO departmentDAO;
+    private final AuditLog audit;
 
-    public DepartmentController(DepartmentDAO departmentDAO) {
+    public DepartmentController(DepartmentDAO departmentDAO, AuditLog audit) {
         this.departmentDAO = departmentDAO;
+        this.audit = audit;
     }
 
     @GetMapping
@@ -31,6 +34,7 @@ public class DepartmentController {
     public ResponseEntity<?> savedeprtment(@RequestBody Department department)
     {
         departmentDAO.saveDepartment(department);
+        audit.record("CREATE", "departments", 0, "Department added: " + department.name());
         return ResponseEntity.status(201).body("Department added");
     }
 
@@ -40,6 +44,7 @@ public class DepartmentController {
             @RequestBody Department dept) {
         int rows = departmentDAO.updateDepartment(dept);
         if (rows == 0) return ResponseEntity.notFound().build();
+        audit.record("UPDATE", "departments", id, "Department updated: " + dept.name());
         return ResponseEntity.ok("Department updated");
     }
 }

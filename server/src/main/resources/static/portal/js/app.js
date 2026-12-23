@@ -715,18 +715,19 @@
 
     /* ═════════ SETTINGS ═════════ */
     async function renderSettings() {
-        content.innerHTML = '<div class="page-title">Settings</div><div class="page-sub">Your details and password.</div>' +
-            '<div class="card" style="max-width:520px;"><div class="eyebrow" style="margin-top:0;">Your details</div>' +
+        content.innerHTML = '<div class="page-title form-center">Settings</div><div class="page-sub">Your details and password.</div>' +
+            '<div style="display:flex;  flex-wrap:wrap; align-items:flex-start;">' +
+            '<div class="card" style="flex:1; min-width:300px; max-width:520px;"><div class="eyebrow" style="margin-top:0;">Your details</div>' +
             infoRow('Name', profile.name) + infoRow('Employee code', profile.empCode) + infoRow('Designation', profile.designation) +
             infoRow('Department', profile.department) + infoRow('Email', profile.email) +
             '<div class="field-hint" style="margin-top:8px;">To change your name, department or email, please contact the IT department.</div></div>' +
-            '<div class="card card-accent" style="max-width:520px;"><div class="eyebrow" style="margin-top:0;">Change password</div>' +
+            '<div class="card card-accent form-center" style="flex:1; min-width:300px; max-width:520px;"><div class="eyebrow" style="margin-top:0;">Change password</div>' +
             '<label for="pwCur">Current password</label><input type="password" id="pwCur" autocomplete="current-password">' +
             '<label for="pwNew">New password</label><input type="password" id="pwNew" placeholder="Minimum 6 characters" autocomplete="new-password">' +
             '<label for="pwCf">Confirm new password</label><input type="password" id="pwCf" autocomplete="new-password">' +
             '<div class="field-hint">You will stay signed in here; other devices are signed out.</div>' +
             '<div class="error-text" id="pwMsg"></div>' +
-            '<button class="btn-warn" id="pwSave" style="margin-top:8px;">Change password</button></div>';
+            '<button class="btn-warn" id="pwSave" style="margin-top:8px;">Change password</button></div></div>';
 
         $('pwSave').onclick = async () => {
             const cur = $('pwCur').value, nw = $('pwNew').value, cf = $('pwCf').value, msg = $('pwMsg');

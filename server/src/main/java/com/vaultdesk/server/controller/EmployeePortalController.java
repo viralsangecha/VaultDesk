@@ -6,7 +6,9 @@ import com.vaultdesk.server.model.Employee;
 import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.model.TicketRequest;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.security.PasswordService;
 import com.vaultdesk.server.security.TokenStore;
+import com.vaultdesk.server.service.AuditLog;
 import com.vaultdesk.server.service.EmailService;
 import com.vaultdesk.server.service.TicketMail;
 import org.springframework.http.ResponseEntity;
@@ -37,10 +39,12 @@ public class EmployeePortalController {
     private final EmailService emailService;
     private final AssetLinkDAO assetLinkDAO;
     private final TokenStore tokenStore;
+    private final AuditLog audit;
+    private final PasswordService passwords;
 
     public EmployeePortalController(TicketDAO ticketDAO, AssetDAO assetDAO, EmployeeDAO employeeDAO,
                                     NotificationDAO notificationDAO, JdbcTemplate jdbc, UserDAO userDAO,
-                                    EmailService emailService, AssetLinkDAO assetLinkDAO, TokenStore tokenStore) {
+                                    EmailService emailService, AssetLinkDAO assetLinkDAO, TokenStore tokenStore, AuditLog audit,PasswordService passwords) {
         this.ticketDAO       = ticketDAO;
         this.assetDAO        = assetDAO;
         this.employeeDAO     = employeeDAO;
@@ -50,6 +54,8 @@ public class EmployeePortalController {
         this.emailService    = emailService;
         this.assetLinkDAO    = assetLinkDAO;
         this.tokenStore      = tokenStore;
+        this.audit          = audit;
+        this.passwords        = passwords;
     }
 
     // ═════════════ helpers ═════════════
@@ -200,6 +206,7 @@ public class EmployeePortalController {
                 reporter, department, assetId, "EMPLOYEE");
         Ticket created = ticketDAO.getTicketByNo(ticketNo);
         int newId = created != null ? created.id() : 0;
+        audit.record("CREATE", "tickets", newId, "Ticket raised from the portal: " + ticketNo);
 
         notificationDAO.notifyAllAdmins(jdbc, "New ticket from employee: " + title, "TICKET_CREATED", newId);
 
@@ -260,6 +267,7 @@ public class EmployeePortalController {
         if (!"Resolved".equals(t.status())) return bad("This ticket is not waiting for your approval.");
 
         ticketDAO.approveClosure(ticketId);
+        audit.record("CLOSE", "tickets", ticketId, "Reporter approved closure of " + t.ticketNo());
         Ticket after = ticketDAO.getTicketById(ticketId);
         if (after != null) {
             if (after.assignedTo() > 0) {
@@ -283,6 +291,7 @@ public class EmployeePortalController {
         if (reason.length() > 500) return bad("Reason is too long (max 500 characters).");
 
         ticketDAO.denyClosure(ticketId, reason);
+        audit.record("REOPEN", "tickets", ticketId, "Reporter denied closure of " + t.ticketNo());
         Ticket after = ticketDAO.getTicketById(ticketId);
         if (after != null) {
             if (after.assignedTo() > 0) {
@@ -368,9 +377,12 @@ public class EmployeePortalController {
         if (newPwd.length() < 6) return bad("Password must be at least 6 characters.");
         if (newPwd.equals("Welcome@123") || newPwd.equals(current))
             return bad("Please choose a new password that is different from the current one.");
-        int rows = employeeDAO.changeEmployeePassword(employeeId, sha256(current), sha256(newPwd));
-        if (rows == 0) return ResponseEntity.status(401).body(Map.of("success", false, "message", "Current password incorrect"));
+        if (passwords.tooLong(newPwd)) return bad("Password is too long (at most 72 bytes).");
+        if (!passwords.verify(current, employeeDAO.getPasswordHash(employeeId)))
+            return ResponseEntity.status(401).body(Map.of("success", false, "message", "Current password incorrect"));
+        employeeDAO.forceUpdatePassword(employeeId, passwords.hash(newPwd));
 
+        audit.record("PASSWORD_CHANGE", "employees", employeeId, "Password changed by the employee");
         String keep = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : null;
         tokenStore.invalidateSubjectExcept(employeeId, "EMPLOYEE", keep);
         return ResponseEntity.ok(Map.of("success", true, "message", "Password changed"));
@@ -389,8 +401,12 @@ public class EmployeePortalController {
         String username = body.get("username");
         String password = body.get("password");
         if (username == null || password == null) return bad("Missing fields");
-        int rows = employeeDAO.setEmployeeCredentials(employeeId, username, sha256(password));
+        if (password.length() < 6) return bad("Password must be at least 6 characters.");
+        if (passwords.tooLong(password)) return bad("Password is too long (at most 72 bytes).");
+        int rows = employeeDAO.setEmployeeCredentials(employeeId, username, passwords.hash(password));
         if (rows == 0) return ResponseEntity.notFound().build();
+        audit.record("CREDENTIALS_SET", "employees", employeeId,
+                "Login credentials set for employee #" + employeeId + " (username " + username + ")");
         return ResponseEntity.ok("Credentials set");
     }
 
@@ -414,15 +430,5 @@ public class EmployeePortalController {
                 .header("Content-Disposition", "attachment; filename=vaultdesk-employee-fat.jar")
                 .header("Content-Type", "application/java-archive")
                 .body(new org.springframework.core.io.FileSystemResource(jar));
-    }
-
-    private String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
     }
 }

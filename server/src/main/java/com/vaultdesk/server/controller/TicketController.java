@@ -5,6 +5,7 @@ import com.vaultdesk.server.model.Asset;
 import com.vaultdesk.server.model.Ticket;
 import com.vaultdesk.server.model.TicketRequest;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.service.AuditLog;
 import com.vaultdesk.server.service.EmailService;
 import com.vaultdesk.server.service.TicketMail;
 import com.vaultdesk.server.service.TicketMail.Kind;
@@ -29,12 +30,13 @@ public class TicketController {
     private final EmployeeDAO employeeDAO;
     private final AssetDAO assetDAO;
     private final AssetLinkDAO assetLinkDAO;
+    private final AuditLog audit;
 
     public TicketController(TicketDAO ticketDAO,
                             NotificationDAO notificationDAO,
                             UserDAO userDAO,
                             JdbcTemplate jdbc, EmailService emailService, EmployeeDAO employeeDAO,
-                            AssetDAO assetDAO, AssetLinkDAO assetLinkDAO) {
+                            AssetDAO assetDAO, AssetLinkDAO assetLinkDAO, AuditLog audit) {
         this.ticketDAO        = ticketDAO;
         this.notificationDAO  = notificationDAO;
         this.userDAO          = userDAO;
@@ -43,6 +45,7 @@ public class TicketController {
         this.employeeDAO      = employeeDAO;
         this.assetDAO         = assetDAO;
         this.assetLinkDAO     = assetLinkDAO;
+        this.audit            = audit;
     }
 
     // ── Helpers ───────────────────────────────────────────────────
@@ -181,6 +184,7 @@ public class TicketController {
 
         Ticket created = ticketDAO.getTicketByNo(ticketNo);
         if (created != null) {
+            audit.record("CREATE", "tickets", created.id(), "Ticket created: " + ticketNo);
             emailService.sendTicketMail(mailFor(Kind.CREATED, created));
         }
         return ResponseEntity.status(201).body(Map.of(
@@ -247,6 +251,8 @@ public class TicketController {
         if (after == null) return ResponseEntity.ok("Ticket assigned");
 
         if (before.assignedTo() != userId) {
+            audit.record("ASSIGN", "tickets", id,
+                    "Ticket " + after.ticketNo() + " assigned to " + engineerName(userId));
             notificationDAO.notifyUser(userId, "Ticket assigned to you: " + after.title(),
                     "TICKET_ASSIGNED", id);
             emailService.sendTicketMail(mailFor(Kind.ASSIGNED, after));

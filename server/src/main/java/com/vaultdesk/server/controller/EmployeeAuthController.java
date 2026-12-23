@@ -3,11 +3,12 @@ package com.vaultdesk.server.controller;
 import com.vaultdesk.server.dao.EmployeeDAO;
 import com.vaultdesk.server.model.Employee;
 import com.vaultdesk.server.security.LoginThrottle;
+import com.vaultdesk.server.security.PasswordService;
 import com.vaultdesk.server.security.TokenStore;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.security.MessageDigest;
 import java.util.Map;
 
 @RestController
@@ -17,11 +18,16 @@ public class EmployeeAuthController {
     private final EmployeeDAO employeeDAO;
     private final TokenStore tokenStore;
     private final LoginThrottle throttle;
+    private final AuditLog audit;
+    private final PasswordService passwords;
 
-    public EmployeeAuthController(EmployeeDAO employeeDAO, TokenStore tokenStore, LoginThrottle throttle) {
+    public EmployeeAuthController(EmployeeDAO employeeDAO, TokenStore tokenStore, LoginThrottle throttle,
+                                  AuditLog audit, PasswordService passwords) {
         this.employeeDAO = employeeDAO;
         this.tokenStore = tokenStore;
         this.throttle = throttle;
+        this.audit = audit;
+        this.passwords = passwords;
     }
 
     @PostMapping("/login")
@@ -35,35 +41,27 @@ public class EmployeeAuthController {
         long locked = throttle.lockedSeconds(key);
         if (locked > 0) return tooMany(locked);
 
-        if (employeeDAO.validateEmployeeLogin(username, sha256(password))) {
+        String stored = employeeDAO.getPasswordHashByUsername(username);   // null = no active account
+        if (passwords.verify(password, stored)) {
             throttle.success(key);
-            return ResponseEntity.ok(session(employeeDAO.getEmployeeByUsername(username)));
+            Employee emp = employeeDAO.getEmployeeByUsername(username);
+            if (!passwords.isModern(stored) && !passwords.tooLong(password)) {
+                employeeDAO.upgradePasswordHash(emp.id(), passwords.hash(password));
+                System.out.println("[Auth] Password hash upgraded for employee " + emp.name());
+            }
+            audit.recordAs("EMPLOYEE", emp.id(), "LOGIN", "employees", emp.id(), "Portal login: " + emp.name());
+            return ResponseEntity.ok(session(emp));
         }
+
         throttle.fail(key);
+        Employee known = employeeDAO.getEmployeeByUsername(username);
+        if (known != null)
+            audit.recordAs("SYSTEM", 0, "LOGIN_FAILED", "employees", known.id(),
+                    "Failed portal login for " + known.name());
         return ResponseEntity.status(401).body(Map.of(
                 "success", false,
                 "message", "Invalid username or password"
         ));
-    }
-
-    /** Used by the older employee desktop app (stored password hash). */
-    @PostMapping("/validate")
-    public ResponseEntity<?> validate(@RequestBody Map<String, String> body) {
-        String username     = body.get("username");
-        String passwordHash = body.get("passwordHash");
-        if (username == null || username.isBlank() || passwordHash == null || passwordHash.isEmpty())
-            return ResponseEntity.badRequest().build();
-
-        String key = LoginThrottle.key("EMPLOYEE", username);
-        long locked = throttle.lockedSeconds(key);
-        if (locked > 0) return tooMany(locked);
-
-        if (employeeDAO.validateEmployeeLogin(username, passwordHash)) {
-            throttle.success(key);
-            return ResponseEntity.ok(session(employeeDAO.getEmployeeByUsername(username)));
-        }
-        throttle.fail(key);
-        return ResponseEntity.status(401).build();
     }
 
     private Map<String, Object> session(Employee emp) {
@@ -88,15 +86,5 @@ public class EmployeeAuthController {
                 .header("Retry-After", String.valueOf(seconds))
                 .body(Map.of("success", false,
                         "message", "Too many failed attempts. Please try again in " + minutes + " minute(s)."));
-    }
-
-    private String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
     }
 }

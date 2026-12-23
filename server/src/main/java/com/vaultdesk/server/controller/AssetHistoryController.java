@@ -1,6 +1,7 @@
 package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.AssetHistoryDAO;
+import com.vaultdesk.server.security.AuthContext;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -36,9 +37,7 @@ public class AssetHistoryController {
                         ? Integer.parseInt(
                         body.get("toEmployee")) : 0,
                 body.getOrDefault("notes", ""),
-                body.get("doneBy") != null
-                        ? Integer.parseInt(
-                        body.get("doneBy")) : 0
+                AuthContext.currentSubjectId()
         );
         return ResponseEntity.status(201).body("History logged");
     }

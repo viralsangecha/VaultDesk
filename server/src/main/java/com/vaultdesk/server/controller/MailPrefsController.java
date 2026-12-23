@@ -4,6 +4,7 @@ import com.vaultdesk.server.dao.UserDAO;
 import com.vaultdesk.server.dao.UserMailPrefsDAO;
 import com.vaultdesk.server.model.User;
 import com.vaultdesk.server.security.AuthContext;
+import com.vaultdesk.server.service.AuditLog;
 import com.vaultdesk.server.service.NotificationRouter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -16,10 +17,12 @@ public class MailPrefsController {
 
     private final UserMailPrefsDAO prefsDAO;
     private final UserDAO userDAO;
+    private final AuditLog audit;
 
-    public MailPrefsController(UserMailPrefsDAO prefsDAO, UserDAO userDAO) {
+    public MailPrefsController(UserMailPrefsDAO prefsDAO, UserDAO userDAO, AuditLog audit) {
         this.prefsDAO = prefsDAO;
         this.userDAO = userDAO;
+        this.audit = audit;
     }
 
     private boolean isAdmin() {
@@ -102,6 +105,8 @@ public class MailPrefsController {
                     "'" + u.username() + "' has no valid email address. Set the email in User Management first.");
 
         prefsDAO.setPrefs(id, clean);
+        audit.record("MAIL_EVENTS", "users", id,
+                "Mail events changed for " + u.username() + ": " + clean.size() + " event(s)");
         return ResponseEntity.ok("Saved");
     }
 }

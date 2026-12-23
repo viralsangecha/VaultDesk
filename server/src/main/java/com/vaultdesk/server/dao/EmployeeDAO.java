@@ -1,6 +1,7 @@
 package com.vaultdesk.server.dao;
 
 import com.vaultdesk.server.model.Employee;
+import com.vaultdesk.server.security.PasswordService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -12,10 +13,12 @@ import java.util.Map;
 
 @Component
 public class EmployeeDAO {
-    private final JdbcTemplate jdbc;  // field
+    private final JdbcTemplate jdbc;
+    private final PasswordService passwords;
 
-    public EmployeeDAO(JdbcTemplate jdbc) {  // constructor injection
-        this.jdbc =jdbc ;
+    public EmployeeDAO(JdbcTemplate jdbc, PasswordService passwords) {
+        this.jdbc = jdbc;
+        this.passwords = passwords;
     }
 
     public List<Employee> getAllEmployees()
@@ -119,24 +122,13 @@ public class EmployeeDAO {
                         "email, phone, join_date, active, notes, username, password_hash, must_change_password) " +
                         "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1)",
                 emp.name(), emp.empCode(), emp.departmentId(), emp.designation(),
-                emp.email(), emp.phone(), emp.joinDate(), emp.notes(), emp.email(), sha256("Welcome@123")
+                emp.email(), emp.phone(), emp.joinDate(), emp.notes(), emp.email(), passwords.hash("Welcome@123")
         );
     }
 
     public void forceUpdatePassword(int employeeId, String newHash) {
         jdbc.update("UPDATE employees SET password_hash = ?, must_change_password = 0 WHERE id = ?",
                 newHash, employeeId);
-    }
-
-    private String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash)
-                sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
     }
 
     public int deactivateEmployee(int id)
@@ -227,6 +219,26 @@ public class EmployeeDAO {
         return jdbc.update(
                 "UPDATE employees SET active = 1 WHERE id = ?",
                 id);
+    }
+
+    /** Stored password hash of an active employee, or null when there is no such active account. */
+    public String getPasswordHashByUsername(String username) {
+        List<String> r = jdbc.query(
+                "SELECT password_hash FROM employees WHERE username = ? AND active = 1",
+                (rs, i) -> rs.getString(1), username);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    public String getPasswordHash(int id) {
+        List<String> r = jdbc.query(
+                "SELECT password_hash FROM employees WHERE id = ? AND active = 1",
+                (rs, i) -> rs.getString(1), id);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    /** Replaces an old SHA-256 hash with a BCrypt hash. Does not touch must_change_password. */
+    public void upgradePasswordHash(int id, String newHash) {
+        jdbc.update("UPDATE employees SET password_hash = ? WHERE id = ?", newHash, id);
     }
 
     private Employee mapRowToEmployee(Map<String, Object> row) {

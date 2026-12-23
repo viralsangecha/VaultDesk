@@ -35,6 +35,8 @@ public class DashboardView {
     private EmployeeView currentEmployeeView = null;
 
     private TextField searchField;
+    private Runnable sidebarRebuild;
+    private String menuSignature = "";
 
     public DashboardView(String fullName, String role) {
         this.fullName = fullName;
@@ -88,66 +90,54 @@ public class DashboardView {
         // ── Sidebar ───────────────────────────────────────────
         VBox sidebar = new VBox();
         sidebar.getStyleClass().add("sidebar");
-        sidebar.getChildren().addAll(sideHeader, userCard, btnDashboard);
-
-// Tickets — shown if user can view any tickets
-        if (PermissionManager.canViewAllTickets()
-                || PermissionManager.canViewAssignedTickets()) {
-            sidebar.getChildren().add(btnTickets);
-        }
-
-// Assets — shown if user can view assets
-        if (PermissionManager.canViewAllAssets()
-                || PermissionManager.has("VIEW_DEPT_ASSETS")) {
-            sidebar.getChildren().add(btnAssets);
-        }
-
-// Employees
-        if (PermissionManager.canViewEmployees()) {
-            sidebar.getChildren().add(btnEmployees);
-        }
-
-// Departments
-        if (PermissionManager.canViewDepartments()) {
-            sidebar.getChildren().add(btnDepartments);
-        }
-
-// Licenses
-        if (PermissionManager.canViewLicenses()) {
-            sidebar.getChildren().add(btnLicenses);
-        }
-
-// Consumables
-        if (PermissionManager.canViewConsumables()) {
-            sidebar.getChildren().add(btnConsumables);
-            sidebar.getChildren().add(btnUsageLog);
-        }
-// Maintenance
-        if (PermissionManager.canViewMaintenance()) {
-            sidebar.getChildren().add(btnMaintenance);
-        }
-
-// Vendors
-        if (PermissionManager.canViewVendors()) {
-            sidebar.getChildren().add(btnVendors);
-        }
-
-
-// Users
-        if (PermissionManager.canManageUsers()) {
-            sidebar.getChildren().add(btnUsers);
-        }
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
-        sidebar.getChildren().addAll(spacer);
 
-// Settings
-        if (PermissionManager.canManageSettings()) {
-            sidebar.getChildren().addAll(btnSettings, btnSupport);
-        }
+        // Built from the user's current rights. Runs at login and again whenever the rights change.
+        sidebarRebuild = () -> {
+            sidebar.getChildren().setAll(sideHeader, userCard, btnDashboard);
 
-        sidebar.getChildren().addAll(btnTheme, btnLogout);
+            if (PermissionManager.canViewAllTickets()
+                    || PermissionManager.canViewAssignedTickets())
+                sidebar.getChildren().add(btnTickets);
+
+            if (PermissionManager.canViewAllAssets()
+                    || PermissionManager.has("VIEW_DEPT_ASSETS"))
+                sidebar.getChildren().add(btnAssets);
+
+            if (PermissionManager.canViewEmployees())
+                sidebar.getChildren().add(btnEmployees);
+
+            if (PermissionManager.canViewDepartments())
+                sidebar.getChildren().add(btnDepartments);
+
+            if (PermissionManager.canViewLicenses())
+                sidebar.getChildren().add(btnLicenses);
+
+            if (PermissionManager.canViewConsumables()) {
+                sidebar.getChildren().add(btnConsumables);
+                sidebar.getChildren().add(btnUsageLog);
+            }
+
+            if (PermissionManager.canViewMaintenance())
+                sidebar.getChildren().add(btnMaintenance);
+
+            if (PermissionManager.canViewVendors())
+                sidebar.getChildren().add(btnVendors);
+
+            if (PermissionManager.canManageUsers())
+                sidebar.getChildren().add(btnUsers);
+
+            sidebar.getChildren().add(spacer);
+
+            if (PermissionManager.canManageSettings())
+                sidebar.getChildren().addAll(btnSettings, btnSupport);
+
+            sidebar.getChildren().addAll(btnTheme, btnLogout);
+        };
+        sidebarRebuild.run();
+        menuSignature = menuSig();
 
         // ── Top bar ───────────────────────────────────────
         searchField = new TextField();
@@ -551,6 +541,56 @@ public class DashboardView {
         sessionTimer.play();
     }
 
+    /** A short text that changes only when something in the left menu would change. */
+    private String menuSig() {
+        boolean[] v = {
+                PermissionManager.canViewAllTickets() || PermissionManager.canViewAssignedTickets(),
+                PermissionManager.canViewAllAssets() || PermissionManager.has("VIEW_DEPT_ASSETS"),
+                PermissionManager.canViewEmployees(),
+                PermissionManager.canViewDepartments(),
+                PermissionManager.canViewLicenses(),
+                PermissionManager.canViewConsumables(),
+                PermissionManager.canViewMaintenance(),
+                PermissionManager.canViewVendors(),
+                PermissionManager.canManageUsers(),
+                PermissionManager.canManageSettings()
+        };
+        StringBuilder sb = new StringBuilder();
+        for (boolean b : v) sb.append(b ? 'T' : 'F');
+        return sb.toString();
+    }
+
+    /** Called after the rights were reloaded. Rebuilds the menu only if it would look different. */
+    private void applyPermissionChange() {
+        String now = menuSig();
+        if (now.equals(menuSignature)) return;
+        menuSignature = now;
+        if (sidebarRebuild != null) sidebarRebuild.run();
+
+        boolean stillAllowed = switch (currentView) {
+            case "tickets"     -> PermissionManager.canViewAllTickets() || PermissionManager.canViewAssignedTickets();
+            case "assets"      -> PermissionManager.canViewAllAssets() || PermissionManager.has("VIEW_DEPT_ASSETS");
+            case "employees"   -> PermissionManager.canViewEmployees();
+            case "departments" -> PermissionManager.canViewDepartments();
+            case "licenses"    -> PermissionManager.canViewLicenses();
+            case "consumables",
+                 "usagelog"    -> PermissionManager.canViewConsumables();
+            case "maintenance" -> PermissionManager.canViewMaintenance();
+            case "vendors"     -> PermissionManager.canViewVendors();
+            case "users"       -> PermissionManager.canManageUsers();
+            case "settings",
+                 "support"     -> PermissionManager.canManageSettings();
+            default            -> true;
+        };
+
+        if (!stillAllowed) {
+            btnDashboard.fire();   // leave the screen the user can no longer use
+            ToastUtil.success("Your access was changed by an administrator.");
+        } else if ("dashboard".equals(currentView)) {
+            showDashboard();       // the dashboard cards depend on rights too
+        }
+    }
+
     private void startPermissionPoller() {
         permissionPoller = new javafx.animation.Timeline(
                 new javafx.animation.KeyFrame(javafx.util.Duration.seconds(30), e -> refreshPermissions()));
@@ -577,7 +617,10 @@ public class DashboardView {
                     String cleaned = item.trim().replace("\"", "").trim();
                     if (!cleaned.isEmpty()) perms.add(cleaned);
                 }
-                javafx.application.Platform.runLater(() -> PermissionManager.load(perms));
+                javafx.application.Platform.runLater(() -> {
+                    PermissionManager.load(perms);
+                    applyPermissionChange();
+                });
                 return null;
             }
         };

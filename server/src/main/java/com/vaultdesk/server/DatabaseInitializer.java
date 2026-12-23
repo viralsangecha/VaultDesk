@@ -475,6 +475,7 @@ public class DatabaseInitializer implements CommandLineRunner {
             )
         """);
         System.out.println("✔ activity_log table ready.");
+        addColumnIfMissing("activity_log", "actor_type", "TEXT DEFAULT 'USER'");
 
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS email_settings (

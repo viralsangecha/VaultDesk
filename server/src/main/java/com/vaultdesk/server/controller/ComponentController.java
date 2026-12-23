@@ -1,6 +1,7 @@
 package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.ComponentDAO;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -11,9 +12,11 @@ import java.util.Map;
 public class ComponentController {
 
     private final ComponentDAO componentDAO;
+    private final AuditLog audit;
 
-    public ComponentController(ComponentDAO componentDAO) {
+    public ComponentController(ComponentDAO componentDAO, AuditLog audit) {
         this.componentDAO = componentDAO;
+        this.audit = audit;
     }
 
     @GetMapping("/{id}/components")
@@ -37,6 +40,8 @@ public class ComponentController {
                 body.getOrDefault("purchaseDate", ""),
                 body.getOrDefault("notes", "")
         );
+        audit.record("CREATE", "components", id,
+                "Component added to asset #" + id + ": " + body.getOrDefault("componentType", ""));
         return ResponseEntity.status(201).body("Component added");
     }
 
@@ -53,6 +58,7 @@ public class ComponentController {
                 body.getOrDefault("status", "In Use"),
                 body.getOrDefault("notes", "")
         );
+        audit.record("UPDATE", "components", componentId, "Component updated #" + componentId);
         return ResponseEntity.ok("Component updated");
     }
 
@@ -60,6 +66,7 @@ public class ComponentController {
     public ResponseEntity<?> deleteComponent(
             @PathVariable int componentId) {
         componentDAO.deleteComponent(componentId);
+        audit.record("DELETE", "components", componentId, "Component deleted #" + componentId);
         return ResponseEntity.ok("Component deleted");
     }
 }

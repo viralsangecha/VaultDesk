@@ -2,6 +2,7 @@ package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.ConsumableStockDAO;
 import com.vaultdesk.server.model.ConsumableStock;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -9,9 +10,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/consumables")
 public class ConsumableStockController {
     private final ConsumableStockDAO consumableStockDAO;
+    private final AuditLog audit;
 
-    public ConsumableStockController(ConsumableStockDAO consumableStockDAO) {
+    public ConsumableStockController(ConsumableStockDAO consumableStockDAO, AuditLog audit) {
         this.consumableStockDAO = consumableStockDAO;
+        this.audit = audit;
     }
 
     @GetMapping
@@ -35,6 +38,7 @@ public class ConsumableStockController {
     @PostMapping
     public ResponseEntity<?> save(@RequestBody ConsumableStock c) {
         consumableStockDAO.saveConsumable(c);
+        audit.record("CREATE", "consumable_stock", 0, "Consumable added: " + c.name());
         return ResponseEntity.status(201).body("Consumable added");
     }
 
@@ -42,6 +46,7 @@ public class ConsumableStockController {
     public ResponseEntity<?> update(@PathVariable int id, @RequestBody ConsumableStock c) {
         int rows = consumableStockDAO.updateConsumable(c);
         if (rows == 0) return ResponseEntity.notFound().build();
+        audit.record("UPDATE", "consumable_stock", id, "Consumable updated: " + c.name());
         return ResponseEntity.ok("Consumable updated");
     }
 

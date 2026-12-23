@@ -1,6 +1,7 @@
 package com.vaultdesk.server.controller;
 
 import com.vaultdesk.server.dao.ConsumableUsageDAO;
+import com.vaultdesk.server.security.AuthContext;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -38,8 +39,7 @@ public class ConsumableUsageController {
                 ? Integer.parseInt(body.get("assetId")) : 0;
         int employeeId = body.get("employeeId") != null
                 ? Integer.parseInt(body.get("employeeId")) : 0;
-        int usedBy = body.get("usedBy") != null
-                ? Integer.parseInt(body.get("usedBy")) : 0;
+        int usedBy = AuthContext.currentSubjectId();
         String notes = body.getOrDefault("notes", "");
 
         boolean success = usageDAO.logUsage(

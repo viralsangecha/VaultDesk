@@ -4,7 +4,9 @@ import com.vaultdesk.server.dao.*;
 import com.vaultdesk.server.model.Employee;
 import com.vaultdesk.server.model.User;
 import com.vaultdesk.server.security.LoginThrottle;
+import com.vaultdesk.server.security.PasswordService;
 import com.vaultdesk.server.security.TokenStore;
+import com.vaultdesk.server.service.AuditLog;
 import com.vaultdesk.server.service.EmailService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -27,11 +29,13 @@ public class PasswordResetController {
     private final EmailSettingsDAO emailSettingsDAO;
     private final LoginThrottle throttle;
     private final TokenStore tokenStore;
+    private final AuditLog audit;
+    private final PasswordService passwords;
 
     public PasswordResetController(UserDAO userDAO, EmployeeDAO employeeDAO,
                                    PasswordResetDAO resetDAO, EmailService emailService,
                                    EmailSettingsDAO emailSettingsDAO,
-                                   LoginThrottle throttle, TokenStore tokenStore) {
+                                   LoginThrottle throttle, TokenStore tokenStore,AuditLog audit,PasswordService passwords) {
         this.userDAO = userDAO;
         this.employeeDAO = employeeDAO;
         this.resetDAO = resetDAO;
@@ -39,6 +43,8 @@ public class PasswordResetController {
         this.emailSettingsDAO = emailSettingsDAO;
         this.throttle = throttle;
         this.tokenStore = tokenStore;
+        this.audit = audit;
+        this.passwords = passwords;
     }
 
     @PostMapping("/forgot-password")
@@ -66,6 +72,8 @@ public class PasswordResetController {
                     String token = resetDAO.createToken("ADMIN", u.id());
                     emailService.sendPasswordResetLink(u.email(), u.fullName(), resetLink(token));
                     emailService.sendPasswordResetRequestedToAdmins(username, "ADMIN");
+                    audit.recordAs("SYSTEM", 0, "PASSWORD_RESET_REQUESTED", "users", u.id(),
+                            "Reset link requested for account " + u.username());
                 }
             } else {
                 Employee e = employeeDAO.getEmployeeByUsername(username);
@@ -77,6 +85,8 @@ public class PasswordResetController {
                     String token = resetDAO.createToken("EMPLOYEE", e.id());
                     emailService.sendPasswordResetLink(e.email(), e.name(), resetLink(token));
                     emailService.sendPasswordResetRequestedToAdmins(username, "EMPLOYEE");
+                    audit.recordAs("SYSTEM", 0, "PASSWORD_RESET_REQUESTED", "employees", e.id(),
+                            "Reset link requested for employee " + e.name() + " (" + username + ")");
                 }
             }
         } catch (Exception ex) {
@@ -97,22 +107,28 @@ public class PasswordResetController {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Please choose a password other than the default."));
         }
 
+        if (passwords.tooLong(newPassword)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Password is too long (at most 72 bytes)."));
+        }
         PasswordResetDAO.TokenInfo info = resetDAO.validateToken(token);
         if (info == null) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "This reset link is invalid or has expired."));
         }
 
-        String newHash = sha256(newPassword);
         if ("ADMIN".equals(info.subjectType())) {
-            userDAO.forceUpdatePassword(info.subjectId(), newHash);
+            userDAO.forceUpdatePassword(info.subjectId(), passwords.hash(newPassword));
             User u = userDAO.getUserById(info.subjectId());
             if (u != null) emailService.notifyAllAboutSuccessfulReset(u.email(), u.username());
         } else {
-            employeeDAO.forceUpdatePassword(info.subjectId(), newHash);
+            employeeDAO.forceUpdatePassword(info.subjectId(), passwords.hash(newPassword));
             Employee e = employeeDAO.getEmployeeById(info.subjectId());
             if (e != null) emailService.notifyAllAboutSuccessfulReset(e.email(), e.name());
         }
         resetDAO.markUsed(token);
+        boolean staff = "ADMIN".equals(info.subjectType());
+        audit.recordAs(staff ? "USER" : "EMPLOYEE", info.subjectId(), "PASSWORD_RESET",
+                staff ? "users" : "employees", info.subjectId(),
+                "Password reset completed with an email link");
         // anyone logged in with the old password is signed out everywhere
         tokenStore.invalidateSubject(info.subjectId(), info.subjectType());
         return ResponseEntity.ok(Map.of("success", true, "message", "Password reset successfully. You can now log in."));
@@ -130,13 +146,4 @@ public class PasswordResetController {
         return ResponseEntity.ok(Map.of("valid", true, "userType", info.subjectType()));
     }
 
-    private String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
-    }
 }

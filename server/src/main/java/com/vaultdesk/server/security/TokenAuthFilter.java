@@ -16,13 +16,13 @@ import java.util.regex.Pattern;
 public class TokenAuthFilter implements Filter {
 
     private final TokenStore tokenStore;
+    private final PermissionGuard guard;
 
     // Paths that don't require a token — keep this list tight and explicit.
     private static final List<String> OPEN_PATHS = List.of(
             "/api/auth/login",
             "/api/auth/validate",
             "/api/employee/auth/login",
-            "/api/employee/auth/validate",
             "/api/auth/forgot-password",
             "/api/auth/reset-password",
             "/api/employee/auth/forgot-password",
@@ -51,8 +51,9 @@ public class TokenAuthFilter implements Filter {
                     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; " +
                     "base-uri 'none'; form-action 'self'; object-src 'none'";
 
-    public TokenAuthFilter(TokenStore tokenStore) {
+    public TokenAuthFilter(TokenStore tokenStore, PermissionGuard guard) {
         this.tokenStore = tokenStore;
+        this.guard = guard;
     }
 
     @Override
@@ -123,19 +124,20 @@ public class TokenAuthFilter implements Filter {
         for (String p : ADMIN_ONLY_PREFIXES) {
             if (path.equals(p) || path.startsWith(p + "/")) return false;
         }
-        // creating users
-        if (path.equals("/api/users") && !"GET".equalsIgnoreCase(method)) return false;
+        // creating users: needs MANAGE_USERS (the controller applies the safety rules)
+        if (path.equals("/api/users") && !"GET".equalsIgnoreCase(method))
+            return guard.has(info.subjectId(), "MANAGE_USERS");
 
         Matcher m = USER_PATH.matcher(path);
         if (m.matches()) {
             int id = Integer.parseInt(m.group(1));
             String rest = m.group(2) == null ? "" : m.group(2);
             boolean self = id == info.subjectId();
-            if (rest.equals("/password")) return self;                                    // own password only
-            if (rest.equals("/permissions")) return self && "GET".equalsIgnoreCase(method); // read own permissions only
-            return false;                                                                 // edit / deactivate / reactivate
+            if (rest.equals("/password")) return self;                                         // own password only
+            if (rest.equals("/permissions") && self && "GET".equalsIgnoreCase(method)) return true; // read own rights
+            return guard.has(info.subjectId(), "MANAGE_USERS");   // edit / deactivate / reactivate / give rights
         }
-        return true;
+        return guard.allow(method, path, info);
     }
 
     private void reject(HttpServletResponse response, int status, String message) throws IOException {

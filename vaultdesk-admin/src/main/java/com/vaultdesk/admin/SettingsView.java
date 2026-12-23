@@ -67,7 +67,8 @@ public class SettingsView {
         Map<String, java.util.function.Supplier<javafx.scene.Node>> categories = new LinkedHashMap<>();
         categories.put("🎨  General", this::buildGeneralPanel);
         categories.put("🖥  Server", this::buildServerPanel);
-        categories.put("📧  Email & Notifications", this::buildEmailPanel);
+        if (SessionManager.get().isAdmin())
+            categories.put("📧  Email & Notifications", this::buildEmailPanel);
         categories.put("🔒  Security", this::buildSecurityPanel);
         categories.put("💾  Data & Backup", this::buildDataBackupPanel);
         categories.put("ℹ  About", this::buildAboutPanel);
@@ -107,10 +108,12 @@ public class SettingsView {
     }
 
     private VBox buildServerPanel() {
-        return new VBox(24,
-                panelHeader("Server Configuration"), buildServerSection(),
-                new Separator(),
-                panelHeader("Maintenance Mode"), buildMaintenanceSection());
+        VBox panel = new VBox(24, panelHeader("Server Configuration"), buildServerSection());
+        if (SessionManager.get().isAdmin()) {   // maintenance scheduling is administrator-only
+            panel.getChildren().addAll(new Separator(),
+                    panelHeader("Maintenance Mode"), buildMaintenanceSection());
+        }
+        return panel;
     }
 
     private VBox buildEmailPanel() {
@@ -132,10 +135,12 @@ public class SettingsView {
     }
 
     private VBox buildDataBackupPanel() {
-        return new VBox(24,
-                panelHeader("Database Backup"), buildBackupSection(),
-                new Separator(),
-                panelHeader("Data & Import"), buildDataSection());
+        VBox panel = new VBox(24);
+        if (SessionManager.get().isAdmin()) {   // backups are administrator-only
+            panel.getChildren().addAll(panelHeader("Database Backup"), buildBackupSection(), new Separator());
+        }
+        panel.getChildren().addAll(panelHeader("Data & Import"), buildDataSection());
+        return panel;
     }
 
     private VBox buildAboutPanel() {

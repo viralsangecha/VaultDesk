@@ -4,12 +4,12 @@ import com.vaultdesk.server.dao.UserDAO;
 import com.vaultdesk.server.dao.UserPermissionDAO;
 import com.vaultdesk.server.model.User;
 import com.vaultdesk.server.security.LoginThrottle;
+import com.vaultdesk.server.security.PasswordService;
 import com.vaultdesk.server.security.TokenStore;
+import com.vaultdesk.server.service.AuditLog;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
-import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
 
@@ -19,27 +19,20 @@ public class LoginController {
 
     private final UserDAO userDAO;
     private final UserPermissionDAO permissionDAO;
-    private final JdbcTemplate jdbc;
+    private final AuditLog audit;
     private final TokenStore tokenStore;
     private final LoginThrottle throttle;
+    private final PasswordService passwords;
 
     public LoginController(UserDAO userDAO, UserPermissionDAO permissionDAO,
-                           JdbcTemplate jdbc, TokenStore tokenStore, LoginThrottle throttle) {
+                           AuditLog audit, TokenStore tokenStore, LoginThrottle throttle,
+                           PasswordService passwords) {
         this.userDAO       = userDAO;
         this.permissionDAO = permissionDAO;
-        this.jdbc          = jdbc;
+        this.audit         = audit;
         this.tokenStore    = tokenStore;
         this.throttle      = throttle;
-    }
-
-    private static String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
+        this.passwords     = passwords;
     }
 
     @PostMapping("/login")
@@ -53,27 +46,28 @@ public class LoginController {
         long locked = throttle.lockedSeconds(key);
         if (locked > 0) return EmployeeAuthController.tooMany(locked);
 
-        if (userDAO.validateLogin(username, sha256(password))) {
+        User user = userDAO.getUserByUsername(username);
+        String stored = (user != null && user.active() == 1) ? user.passwordHash() : null;
+
+        if (passwords.verify(password, stored)) {
             throttle.success(key);
-            User user = userDAO.getUserByUsername(username);
+            upgradeHashIfOld(user, password);
             userDAO.updateLastLogin(user.id());
-            try {
-                jdbc.update(
-                        "INSERT INTO activity_log " +
-                                "(user_id, action, table_name, record_id, details, logged_at) " +
-                                "VALUES (?, 'LOGIN', 'users', ?, ?, datetime('now'))",
-                        user.id(), user.id(), "Login: " + user.username());
-            } catch (Exception ignored) {}
+            audit.recordAs("USER", user.id(), "LOGIN", "users", user.id(), "Login: " + user.username());
             return ResponseEntity.ok(session(user));
         }
+
         throttle.fail(key);
+        if (user != null)
+            audit.recordAs("SYSTEM", 0, "LOGIN_FAILED", "users", user.id(),
+                    "Failed login for account " + user.username());
         return ResponseEntity.status(401).body(Map.of(
                 "success", false,
                 "message", "Invalid credentials"
         ));
     }
 
-    /** Admin-app auto-login with the stored password hash. */
+    /** Admin-app auto-login with the stored password hash. Replaced by remember tokens in steps 3e to 3g. */
     @PostMapping("/validate")
     public ResponseEntity<?> validate(@RequestBody Map<String, String> body) {
         String username     = body.get("username");
@@ -93,6 +87,14 @@ public class LoginController {
         }
         throttle.fail(key);
         return ResponseEntity.status(401).build();
+    }
+
+    /** A password saved the old way (SHA-256) is replaced by a BCrypt hash the first time it is typed correctly. */
+    private void upgradeHashIfOld(User user, String password) {
+        if (!passwords.isModern(user.passwordHash()) && !passwords.tooLong(password)) {
+            userDAO.forceUpdatePassword(user.id(), passwords.hash(password));
+            System.out.println("[Auth] Password hash upgraded for user " + user.username());
+        }
     }
 
     private Map<String, Object> session(User user) {

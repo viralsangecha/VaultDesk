@@ -202,6 +202,7 @@ public class UserManagementView {
     }
 
     private void reactivateUser(AdminUser user, TableView<AdminUser> table) {
+        if (blockedAdminTarget(user)) return;
         try {
             HttpResponse<String> resp = ApiClient.putNoBody(
                     ConfigManager.getBaseUrl() + "/api/users/" + user.getId() + "/reactivate");
@@ -209,7 +210,7 @@ public class UserManagementView {
                 ToastUtil.success(user.getFullName() + " reactivated.");
                 loadUsers(table);
             } else {
-                showAlert("Error", "Server returned: " + resp.statusCode());
+                showAlert("Error", errorText(resp));
             }
         } catch (Exception ex) {
             showAlert("Error", ex.getMessage());
@@ -237,7 +238,8 @@ public class UserManagementView {
         confirmField.setPromptText("Re-enter password");
 
         ComboBox<String> roleBox = new ComboBox<>();
-        roleBox.getItems().addAll("ADMIN", "ENGINEER", "DEPT_HOD");
+        if (SessionManager.get().isAdmin()) roleBox.getItems().add("ADMIN");
+        roleBox.getItems().addAll("ENGINEER", "DEPT_HOD");
         roleBox.setValue("ENGINEER");
 
         NumberField deptIdField = new NumberField();
@@ -316,7 +318,7 @@ public class UserManagementView {
                     ToastUtil.success("User created successfully.");
                     loadUsers(table);
                 } else {
-                    showAlert("Error", "Server returned: " + resp.statusCode());
+                    showAlert("Error", errorText(resp));
                 }
             } catch (Exception ex) {
                 showAlert("Error", "Cannot connect: " + ex.getMessage());
@@ -339,6 +341,7 @@ public class UserManagementView {
 
     // ── Edit dialog ───────────────────────────────────────
     private void showEditDialog(AdminUser user, TableView<AdminUser> table) {
+        if (blockedAdminTarget(user)) return;
         Dialog<ButtonType> dialog = new Dialog<>();
         ThemeManager.applyToDialog(dialog);
         dialog.setTitle("Edit User");
@@ -350,7 +353,8 @@ public class UserManagementView {
         TextField emailField = new TextField();
         NumberField deptIdField = new NumberField();
         ComboBox<String> roleBox = new ComboBox<>();
-        roleBox.getItems().addAll("ADMIN", "ENGINEER", "DEPT_HOD");
+        if (SessionManager.get().isAdmin()) roleBox.getItems().add("ADMIN");
+        roleBox.getItems().addAll("ENGINEER", "DEPT_HOD");
         roleBox.setValue(user.getRole());
 
         Label errorLabel = new Label("");
@@ -411,7 +415,7 @@ public class UserManagementView {
                     ToastUtil.success("User updated.");
                     loadUsers(table);
                 } else {
-                    showAlert("Error", "Server returned: " + resp.statusCode());
+                    showAlert("Error", errorText(resp));
                 }
             } catch (Exception ex) {
                 showAlert("Error", "Cannot connect: " + ex.getMessage());
@@ -427,6 +431,7 @@ public class UserManagementView {
     // ── Deactivate confirm ────────────────────────────────
     private void showDeactivateConfirm(AdminUser user,
                                        TableView<AdminUser> table) {
+        if (blockedAdminTarget(user)) return;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         ThemeManager.applyToDialog(confirm);
         confirm.setTitle("Deactivate User");
@@ -443,7 +448,7 @@ public class UserManagementView {
                     ToastUtil.success("User deactivated.");
                     loadUsers(table);
                 } else {
-                    showAlert("Error", "Server returned: " + resp.statusCode());
+                    showAlert("Error", errorText(resp));
                 }
             } catch (Exception ex) {
                 showAlert("Error", "Cannot connect: " + ex.getMessage());
@@ -452,6 +457,7 @@ public class UserManagementView {
     }
 
     private void showPermissionDialog(AdminUser user) {
+        if (blockedAdminTarget(user)) return;
         Dialog<ButtonType> dialog = new Dialog<>();
         ThemeManager.applyToDialog(dialog);
         dialog.setTitle("Permissions — " + user.getFullName());
@@ -540,6 +546,19 @@ public class UserManagementView {
                 CheckBox cb = new CheckBox(
                         perm.replace("_", " ").toLowerCase());
                 cb.setSelected(currentPerms.contains(perm));
+                // MANAGE_USERS and MANAGE_SETTINGS: only an administrator can give or remove them
+                if (!SessionManager.get().isAdmin()
+                        && ("MANAGE_USERS".equals(perm) || "MANAGE_SETTINGS".equals(perm))) {
+                    cb.setDisable(true);
+                    cb.setTooltip(new Tooltip("Only an administrator can give or remove this right."));
+                }
+                // you can only give rights you have yourself (rights the person already has can stay)
+                if (!SessionManager.get().isAdmin()
+                        && !currentPerms.contains(perm)
+                        && !PermissionManager.has(perm)) {
+                    cb.setDisable(true);
+                    cb.setTooltip(new Tooltip("You do not have this right, so you cannot give it."));
+                }
                 checkBoxMap.put(perm, cb);
                 grid.add(cb, col, row);
                 col++;
@@ -556,13 +575,13 @@ public class UserManagementView {
             String preset = presetBox.getValue();
             if ("CUSTOM".equals(preset)) return;
 
-            checkBoxMap.values().forEach(cb -> cb.setSelected(false));
+            checkBoxMap.values().forEach(cb -> { if (!cb.isDisabled()) cb.setSelected(false); });
 
             java.util.List<String> presetPerms =
                     getPresetPermissions(preset);
             for (String perm : presetPerms) {
                 CheckBox cb = checkBoxMap.get(perm);
-                if (cb != null) cb.setSelected(true);
+                if (cb != null && !cb.isDisabled()) cb.setSelected(true);
             }
         });
 
@@ -599,7 +618,7 @@ public class UserManagementView {
                     ToastUtil.success("Permissions updated for " + user.getFullName());
                 } else {
                     showAlert("Error",
-                            "Server returned: " + resp.statusCode());
+                            errorText(resp));
                 }
             } catch (Exception ex) {
                 showAlert("Error", "Cannot connect: " + ex.getMessage());
@@ -648,6 +667,31 @@ public class UserManagementView {
                     "VIEW_VENDORS");
             default -> java.util.List.of();
         };
+    }
+
+    /** Only an administrator can manage an ADMIN account. Shows a blocking alert and returns true when blocked. */
+    private boolean blockedAdminTarget(AdminUser u) {
+        if (u != null && "ADMIN".equals(u.getRole()) && !SessionManager.get().isAdmin()) {
+            showAlert("Not allowed", "Only an administrator can manage an ADMIN account.");
+            return true;
+        }
+        return false;
+    }
+
+    /** The server's own message for a 403, otherwise the plain status code. */
+    private String errorText(HttpResponse<String> resp) {
+        String b = resp.body() == null ? "" : resp.body().trim();
+        if (resp.statusCode() == 403 && !b.isEmpty()) {
+            String key = "\"message\":\"";
+            int s = b.indexOf(key);
+            if (s != -1) {
+                s += key.length();
+                int e = b.indexOf("\"", s);
+                if (e != -1) return b.substring(s, e);
+            }
+            return b;
+        }
+        return "Server returned: " + resp.statusCode();
     }
 
     private void showAlert(String title, String message) {

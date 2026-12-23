@@ -18,57 +18,30 @@ public class ActivityLogController {
         this.jdbc = jdbc;
     }
 
+    /** Administrators only (the permission guard denies every other staff user). Newest first. */
     @GetMapping
     public ResponseEntity<?> getActivityLog(
             @RequestParam(defaultValue = "50") int limit,
             @RequestParam(required = false) String userId) {
+        int cap = Math.min(Math.max(limit, 1), 500);
         try {
-            String sql;
-            List<Map<String,Object>> rows;
+            String select =
+                    "SELECT al.*, COALESCE(" +
+                            "CASE WHEN al.actor_type = 'EMPLOYEE' THEN e.name ELSE u.full_name END, 'System') AS user_name " +
+                            "FROM activity_log al " +
+                            "LEFT JOIN users u ON COALESCE(al.actor_type,'USER') != 'EMPLOYEE' AND al.user_id = u.id " +
+                            "LEFT JOIN employees e ON al.actor_type = 'EMPLOYEE' AND al.user_id = e.id ";
 
+            List<Map<String, Object>> rows;
             if (userId != null && !userId.isEmpty()) {
-                sql = "SELECT al.*, u.full_name as user_name " +
-                        "FROM activity_log al " +
-                        "LEFT JOIN users u ON al.user_id = u.id " +
-                        "WHERE al.user_id = ? " +
-                        "ORDER BY al.logged_at DESC LIMIT ?";
-                rows = jdbc.queryForList(sql,
-                        Integer.parseInt(userId), limit);
+                rows = jdbc.queryForList(select + "WHERE al.user_id = ? ORDER BY al.id DESC LIMIT ?",
+                        Integer.parseInt(userId), cap);
             } else {
-                sql = "SELECT al.*, u.full_name as user_name " +
-                        "FROM activity_log al " +
-                        "LEFT JOIN users u ON al.user_id = u.id " +
-                        "ORDER BY al.logged_at DESC LIMIT ?";
-                rows = jdbc.queryForList(sql, limit);
+                rows = jdbc.queryForList(select + "ORDER BY al.id DESC LIMIT ?", cap);
             }
             return ResponseEntity.ok(rows);
         } catch (Exception e) {
             return ResponseEntity.ok(new ArrayList<>());
-        }
-    }
-
-    @PostMapping
-    public ResponseEntity<?> logActivity(
-            @RequestBody Map<String, String> body) {
-        try {
-            int userId = body.get("userId") != null
-                    ? Integer.parseInt(body.get("userId")) : 0;
-            String action    = body.get("action");
-            String tableName = body.get("tableName");
-            int recordId     = body.get("recordId") != null
-                    ? Integer.parseInt(body.get("recordId")) : 0;
-            String details   = body.get("details");
-
-            jdbc.update(
-                    "INSERT INTO activity_log " +
-                            "(user_id, action, table_name, " +
-                            "record_id, details, logged_at) " +
-                            "VALUES (?, ?, ?, ?, ?, datetime('now'))",
-                    userId, action, tableName,
-                    recordId, details);
-            return ResponseEntity.status(201).body("Logged");
-        } catch (Exception e) {
-            return ResponseEntity.ok("Logged");
         }
     }
 }

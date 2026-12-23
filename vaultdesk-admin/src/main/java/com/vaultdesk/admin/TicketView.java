@@ -29,6 +29,7 @@ public class TicketView {
     private final Map<Integer, String> assetMap = new LinkedHashMap<>();
     private final Map<Integer, String> activeUserMap = new LinkedHashMap<>();
     private Integer selectedDeptId = 0;
+    private Integer engineerUserId = null;
     // ── Main layout — list on left, detail on right ───────
     private HBox mainLayout;
     private VBox detailPanel;
@@ -52,10 +53,6 @@ public class TicketView {
                 "Tickets assigned to you — update status to resolve.");
         sub.getStyleClass().add("page-subtitle");
 
-        // ── Stats row ─────────────────────────────────────────
-        Label openCount   = new Label("0");
-        Label inProgCount = new Label("0");
-        Label resolvedCount = new Label("0");
 
         VBox openCard     = engineerStatCard("Open", openCount, "engineer-status-open");
         VBox inProgCard   = engineerStatCard("In Progress", inProgCount, "engineer-status-in-progress");
@@ -438,6 +435,7 @@ public class TicketView {
         return root;
     }
     public VBox getEngineerView(int userId) {
+        engineerUserId = userId;
         loadUsers();
         loademp();
         loadAssets();
@@ -448,10 +446,6 @@ public class TicketView {
                 "Tickets assigned to you — update status to resolve.");
         sub.getStyleClass().add("page-subtitle");
 
-        // ── Stats row ─────────────────────────────────────────
-        Label openCount   = new Label("0");
-        Label inProgCount = new Label("0");
-        Label resolvedCount = new Label("0");
 
         VBox openCard     = engineerStatCard("Open", openCount, "engineer-status-open");
         VBox inProgCard   = engineerStatCard("In Progress", inProgCount, "engineer-status-in-progress");
@@ -617,42 +611,41 @@ public class TicketView {
             }
         });
 
-        // ── Actions ───────────────────────────────────────────
-        /*TableColumn<Ticket, Void> actionCol =
-                new TableColumn<>("Actions");
-        actionCol.setCellFactory(col -> new TableCell<>() {
-            private final Button updateBtn = new Button("Update Status");
-            {
-                updateBtn.getStyleClass().add("btn-warning");
-                updateBtn.setStyle("-fx-padding: 5 10 5 10; -fx-font-size: 19px;");
-                updateBtn.setOnAction(e -> {
-                    Ticket t = getTableView().getItems().get(getIndex());
-                    showUpdateStatusDialog(t, getTableView());
-                });
-            }
-            @Override protected void updateItem(Void item, boolean empty) {
-                super.updateItem(item, empty);
-                setGraphic(empty || !PermissionManager.canUpdateTicketStatus() ? null : updateBtn);
-            }
-        });*/
-
         table.getColumns().addAll(ticketNoCol, titleCol,
                 categoryCol, priorityCol, statusCol,
                 slaCol/*, actionCol*/);
 
-        // ── Double click → detail panel ───────────────────────
+        // ── Right-click menu + double click → detail panel ────
         table.setRowFactory(tv -> {
             TableRow<Ticket> row = new TableRow<>();
+
+            ContextMenu rowMenu = new ContextMenu();
+            if (PermissionManager.canUpdateTicketStatus()) {
+                MenuItem updateItem = new MenuItem("✏ Update Status");
+                updateItem.setOnAction(e -> showUpdateStatusDialog(row.getItem(), tv));
+                rowMenu.getItems().add(updateItem);
+            }
+            if (PermissionManager.canAssignTicket()) {
+                MenuItem assignItem = new MenuItem("👤 Assign Ticket");
+                assignItem.setOnAction(e -> showAssignDialog(row.getItem(), tv));
+                rowMenu.getItems().add(assignItem);
+            }
+            if (!rowMenu.getItems().isEmpty()) {
+                row.contextMenuProperty().bind(
+                        javafx.beans.binding.Bindings.when(row.emptyProperty())
+                                .then((ContextMenu) null)
+                                .otherwise(rowMenu));
+            }
+
             row.setOnMouseClicked(e -> {
-                if (e.getClickCount() == 2 && !row.isEmpty())
-                    if (PermissionManager.canViewTicketDetails())
-                    {
+                if (e.getClickCount() == 2 && !row.isEmpty()) {
+                    if (PermissionManager.canViewTicketDetails()) {
                         openDetailPanel(row.getItem());
-                    }
-                    else {
+                    } else {
                         showAlert("Access Denied",
                                 "You don't have permission to view Ticket details.\nContact your administrator.");
                     }
+                }
             });
             return row;
         });
@@ -1690,6 +1683,10 @@ public class TicketView {
     private void loadTickets(TableView<Ticket> table,Label openCount,
                              Label inProgCount,
                              Label resolvedCount) {
+        if (engineerUserId != null) {
+            loadEngineerTickets(engineerUserId, table, openCount, inProgCount, resolvedCount);
+            return;
+        }
         table.getItems().clear();
         allTickets.clear();
         LoadingUtil.setLoading(table, "Loading tickets...");
