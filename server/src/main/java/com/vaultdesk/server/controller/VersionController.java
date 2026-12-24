@@ -15,9 +15,9 @@ import java.util.Map;
 public class VersionController {
 
     // ── Update these when releasing new version ───────────
-    private static final String LATEST_VERSION = "1.2.0";
+    private static final String LATEST_VERSION = "1.3.0";
     private static final String CHANGELOG =
-            "Initial release of VaultDesk Admin v1.2.0";
+            "Initial release of VaultDesk Admin v1.3.0";
 
     @GetMapping
     public ResponseEntity<?> getVersion() {
