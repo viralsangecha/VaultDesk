@@ -37,16 +37,6 @@ public class UserDAO {
         }
     }
 
-    public boolean validateLogin(String username, String passwordHash) {
-        try {
-            jdbc.queryForMap(
-                    "SELECT * FROM users WHERE username=? AND password_hash=? AND active=1",
-                    username, passwordHash);
-            return true;
-        } catch (EmptyResultDataAccessException e) {
-            return false;
-        }
-    }
     public List<User> getAllUsersAdmin() {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM users");
         List<User> users = new ArrayList<>();

@@ -70,35 +70,15 @@ public class LoginController {
         ));
     }
 
-    /** Admin-app auto-login. Takes a remember token; the passwordHash path goes away in step 3g. */
+    /** Admin-app auto-login. The remember token is used up and a new one is returned. */
     @PostMapping("/validate")
     public ResponseEntity<?> validate(@RequestBody Map<String, String> body) {
-        String rememberToken = body.get("rememberToken");
-        if (rememberToken != null) {
-            int userId = rememberTokens.consume(rememberToken);
-            if (userId == 0) return ResponseEntity.status(401).build();
-            User user = userDAO.getUserById(userId);
-            userDAO.updateLastLogin(userId);
-            return ResponseEntity.ok(session(user));
-        }
+        int userId = rememberTokens.consume(body.get("rememberToken"));
+        if (userId == 0) return ResponseEntity.status(401).build();
 
-        String username     = body.get("username");
-        String passwordHash = body.get("passwordHash");
-        if (username == null || username.isBlank() || passwordHash == null || passwordHash.isEmpty())
-            return ResponseEntity.badRequest().build();
-
-        String key = LoginThrottle.key("ADMIN", username);
-        long locked = throttle.lockedSeconds(key);
-        if (locked > 0) return EmployeeAuthController.tooMany(locked);
-
-        if (userDAO.validateLogin(username, passwordHash)) {
-            throttle.success(key);
-            User user = userDAO.getUserByUsername(username);
-            userDAO.updateLastLogin(user.id());
-            return ResponseEntity.ok(session(user));
-        }
-        throttle.fail(key);
-        return ResponseEntity.status(401).build();
+        User user = userDAO.getUserById(userId);
+        userDAO.updateLastLogin(userId);
+        return ResponseEntity.ok(session(user));
     }
 
     /** Ends this PC's session and forgets its remember token. */
