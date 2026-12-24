@@ -384,6 +384,7 @@ public class DashboardView {
             java.util.Optional<ButtonType> result = confirm.showAndWait();
             if (result.isPresent() && result.get() == ButtonType.OK) {
                 bell.stopPolling();
+                serverLogout();
                 SessionStore.clear();
                 SessionManager.get().logout();
                 Scene loginScene = new LoginView().getScene(stage);
@@ -394,9 +395,9 @@ public class DashboardView {
         });
         ApiClient.setOnUnauthorized(() -> {
             if (permissionPoller != null) permissionPoller.stop();
+            if (sessionTimer != null) sessionTimer.stop();
             bell.stopPolling();
-            SessionStore.clear();
-            SessionManager.get().logout();
+            SessionManager.get().logout();   // keep the saved remember token
             Scene loginScene = new LoginView().getScene(stage);
             ThemeManager.apply(loginScene);
             stage.setScene(loginScene);
@@ -648,6 +649,29 @@ public class DashboardView {
                 ThemeManager.apply(loginScene);
                 stage.setScene(loginScene);
             });
+        }
+    }
+
+    /** Ends the session on the server too. Call this before clearing the local session. */
+    private void serverLogout() {
+        try {
+            java.util.Properties session = SessionStore.load();
+            String remember = session == null ? "" : session.getProperty("rememberToken", "");
+
+            var req = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(ConfigManager.getBaseUrl() + "/api/auth/logout"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + SessionManager.get().getToken())
+                    .timeout(java.time.Duration.ofSeconds(3))
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                            "{\"rememberToken\":\"" + remember + "\"}"))
+                    .build();
+            java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(3))
+                    .build()
+                    .send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ex) {
+            System.out.println("Server logout failed: " + ex.getMessage());
         }
     }
 

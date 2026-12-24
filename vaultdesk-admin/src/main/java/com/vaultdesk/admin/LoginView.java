@@ -142,7 +142,7 @@ public class LoginView {
                     SessionManager.get().setToken(token);
 
                     SessionStore.save(userId, fullName, role,
-                            username, sha256(password), deptId);
+                            username, extractValue(rb, "rememberToken"), deptId);
 
                     System.out.println("Login OK — user: " + fullName
                             + " role: " + role + " id: " + userId);
@@ -272,17 +272,5 @@ public class LoginView {
                 alert.showAndWait();
             }
         }
-    }
-
-    private String sha256(String input) {
-        try {
-            java.security.MessageDigest md =
-                    java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(input.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash)
-                sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
     }
 }

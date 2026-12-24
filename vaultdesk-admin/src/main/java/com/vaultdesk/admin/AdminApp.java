@@ -60,16 +60,14 @@ public class AdminApp extends Application {
     }
 
     private Scene tryAutoLogin(Stage stage, Properties session) {
-        try {
-            String username     = session.getProperty("username", "");
-            String passwordHash = session.getProperty("passwordHash", "");
-            String fullName     = session.getProperty("fullName", "");
-            String role         = session.getProperty("role", "");
-            int userId          = Integer.parseInt(
-                    session.getProperty("userId", "0"));
+        String rememberToken = session.getProperty("rememberToken", "");
+        if (rememberToken.isEmpty()) {
+            SessionStore.clear();   // old-style session file
+            return loginScene(stage);
+        }
 
-            String body = "{\"username\":\"" + username
-                    + "\",\"passwordHash\":\"" + passwordHash + "\"}";
+        try {
+            String body = "{\"rememberToken\":\"" + rememberToken + "\"}";
 
             HttpClient client = HttpClient.newHttpClient();
             HttpRequest req = HttpRequest.newBuilder()
@@ -82,29 +80,38 @@ public class AdminApp extends Application {
                     HttpResponse.BodyHandlers.ofString());
 
             if (resp.statusCode() == 200) {
-                // Also restore deptId from session file
-                String rb  = resp.body();
-                int deptId = Integer.parseInt(session.getProperty("deptId", "0"));
-                List<String> permissions = extractList(rb, "permissions");
-                String token = extractValue(rb, "token");
+                String rb       = resp.body();
+                String fullName = extractValue(rb, "fullName");
+                String role     = extractValue(rb, "role");
+                int userId      = Integer.parseInt(session.getProperty("userId", "0"));
+                int deptId      = Integer.parseInt(session.getProperty("deptId", "0"));
 
-                SessionManager.get().login(userId, fullName, role, permissions);
+                // the old token is used up, so save the new one first
+                SessionStore.save(userId, fullName, role,
+                        session.getProperty("username", ""),
+                        extractValue(rb, "rememberToken"), deptId);
+
+                SessionManager.get().login(userId, fullName, role,
+                        extractList(rb, "permissions"));
                 SessionManager.get().setDeptId(deptId);
-                SessionManager.get().setToken(token);
+                SessionManager.get().setToken(extractValue(rb, "token"));
 
                 Scene dash = new DashboardView(fullName, role).getScene(stage);
                 ThemeManager.apply(dash);
                 return dash;
-            } else {
-                SessionStore.clear();
             }
+            if (resp.statusCode() == 401) SessionStore.clear();   // rejected for good
         } catch (Exception ex) {
-            SessionStore.clear();
+            // server unreachable: keep the token and try again next time
+            System.out.println("Auto-login failed: " + ex.getMessage());
         }
+        return loginScene(stage);
+    }
 
-        Scene loginScene = new LoginView().getScene(stage);
-        ThemeManager.apply(loginScene);
-        return loginScene;
+    private Scene loginScene(Stage stage) {
+        Scene scene = new LoginView().getScene(stage);
+        ThemeManager.apply(scene);
+        return scene;
     }
     private void loadFonts() {
         javafx.scene.text.Font.loadFont(getClass().getResourceAsStream("/fonts/Oswald-SemiBold.ttf"), 12);
