@@ -31,11 +31,13 @@ public class PasswordResetController {
     private final TokenStore tokenStore;
     private final AuditLog audit;
     private final PasswordService passwords;
+    private final RememberTokenDAO rememberTokens;
 
     public PasswordResetController(UserDAO userDAO, EmployeeDAO employeeDAO,
                                    PasswordResetDAO resetDAO, EmailService emailService,
                                    EmailSettingsDAO emailSettingsDAO,
-                                   LoginThrottle throttle, TokenStore tokenStore,AuditLog audit,PasswordService passwords) {
+                                   LoginThrottle throttle, TokenStore tokenStore, AuditLog audit,
+                                   PasswordService passwords, RememberTokenDAO rememberTokens) {
         this.userDAO = userDAO;
         this.employeeDAO = employeeDAO;
         this.resetDAO = resetDAO;
@@ -45,6 +47,7 @@ public class PasswordResetController {
         this.tokenStore = tokenStore;
         this.audit = audit;
         this.passwords = passwords;
+        this.rememberTokens = rememberTokens;
     }
 
     @PostMapping("/forgot-password")
@@ -117,6 +120,7 @@ public class PasswordResetController {
 
         if ("ADMIN".equals(info.subjectType())) {
             userDAO.forceUpdatePassword(info.subjectId(), passwords.hash(newPassword));
+            rememberTokens.deleteAllForUser(info.subjectId());
             User u = userDAO.getUserById(info.subjectId());
             if (u != null) emailService.notifyAllAboutSuccessfulReset(u.email(), u.username());
         } else {

@@ -1,5 +1,6 @@
 package com.vaultdesk.server.controller;
 
+import com.vaultdesk.server.dao.RememberTokenDAO;
 import com.vaultdesk.server.dao.UserDAO;
 import com.vaultdesk.server.dao.UserMailPrefsDAO;
 import com.vaultdesk.server.model.User;
@@ -27,15 +28,18 @@ public class UserController {
     private final PermissionGuard guard;
     private final AuditLog audit;
     private final PasswordService passwords;
+    private final RememberTokenDAO rememberTokens;
 
     public UserController(UserDAO userDAO, UserMailPrefsDAO prefsDAO, TokenStore tokenStore,
-                          PermissionGuard guard, AuditLog audit,PasswordService passwords) {
+                          PermissionGuard guard, AuditLog audit, PasswordService passwords,
+                          RememberTokenDAO rememberTokens) {
         this.userDAO = userDAO;
         this.prefsDAO = prefsDAO;
         this.tokenStore = tokenStore;
         this.guard = guard;
         this.audit = audit;
         this.passwords = passwords;
+        this.rememberTokens = rememberTokens;
     }
 
     private boolean callerIsAdmin() {
@@ -146,6 +150,7 @@ public class UserController {
         if (me == null || me.active() != 1 || !passwords.verify(currentPassword, me.passwordHash()))
             return ResponseEntity.status(401).body("Current password is incorrect");
         userDAO.forceUpdatePassword(id, passwords.hash(newPassword));
+        rememberTokens.deleteAllForUser(id);
 
         String keep = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : null;
         tokenStore.invalidateSubjectExcept(id, "ADMIN", keep);
@@ -162,6 +167,7 @@ public class UserController {
         int rows = userDAO.deactivateUser(id);
         if (rows == 0) return ResponseEntity.notFound().build();
         tokenStore.invalidateSubject(id, "ADMIN");
+        rememberTokens.deleteAllForUser(id);
         guard.invalidate(id);
         audit.record("DEACTIVATE", "users", id,
                 "User deactivated: " + (target != null ? target.username() : "#" + id));

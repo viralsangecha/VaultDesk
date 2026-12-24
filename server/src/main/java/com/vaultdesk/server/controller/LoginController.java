@@ -101,6 +101,15 @@ public class LoginController {
         return ResponseEntity.status(401).build();
     }
 
+    /** Ends this PC's session and forgets its remember token. */
+    @PostMapping("/logout")
+    public ResponseEntity<?> logout(@RequestHeader(value = "Authorization", required = false) String auth,
+                                    @RequestBody(required = false) Map<String, String> body) {
+        if (auth != null && auth.startsWith("Bearer ")) tokenStore.invalidate(auth.substring(7));
+        if (body != null) rememberTokens.delete(body.get("rememberToken"));
+        return ResponseEntity.ok(Map.of("success", true));
+    }
+
     /** A password saved the old way (SHA-256) is replaced by a BCrypt hash the first time it is typed correctly. */
     private void upgradeHashIfOld(User user, String password) {
         if (!passwords.isModern(user.passwordHash()) && !passwords.tooLong(password)) {

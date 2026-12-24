@@ -22,6 +22,7 @@ public class TokenAuthFilter implements Filter {
     private static final List<String> OPEN_PATHS = List.of(
             "/api/auth/login",
             "/api/auth/validate",
+            "/api/auth/logout",
             "/api/employee/auth/login",
             "/api/auth/forgot-password",
             "/api/auth/reset-password",
